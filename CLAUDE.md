@@ -83,7 +83,7 @@ binaries keep the `emma65` name.
   release skill)
 - **`emma09`** (crate `emma09`) — the Motorola 6809, built on `emma6k-core` alone: registers,
   opcode tables, indexed addressing, ALU, interrupts (NMI, FIRQ, IRQ, CWAI, SYNC), its
-  `Processor` impl, tracing, the disassembler, and its `Config` and device registry (the built-ins
+  `Processor` impl, tracing, the assembler, the disassembler, and its `Config` and device registry (the built-ins
   minus `pic/finch`). `emma09`/`emma6k --cpu 6809` run it, with the GPL-3 CamelForth template as
   its default; `plan/multi-cpu-step2-mc6809-plan.md` built it. Versioned in lockstep with `emma65`, like `emma6k-core`
 - **`build-info`** (crate `emma6k-build-info`) — a `build.rs`-only helper, shared as a
@@ -181,7 +181,8 @@ core/src/                   — crate emma6k-core, the CPU-neutral core
   asm/                      — the CPU-neutral assembler: scanner, tokens, expr/eval, parser, the
                                statement grammar (.org/.byte/.word/.res, labels, =/.equ), and the
                                multi-pass driver, generic over a CPU's `Target` trait (parse an
-                               instruction or CPU directive, encode, `.word` byte order);
+                               instruction or CPU directive, bare-word directive aliases, encode,
+                               `.word` byte order); `*` is the current address;
                                tests.rs drives it with a toy target
   location.rs, text.rs      — source-text helpers shared by watch and asm; text.rs also has
                                immediate_comment, the disassemblers' 8-bit operand comment
@@ -206,6 +207,11 @@ emma09/                     — crate emma09, the Motorola 6809
                                ALU, stacking), cc.rs (condition codes), trace.rs (the 24-byte
                                Registers record, family 1). The bus-touching methods take a
                                `const TRACE: bool`, so the untraced step has no trace checks
+  src/assembler/            — the 6809's asm::Target (target.rs: SETDP, the Motorola directive
+                               aliases ORG/FCB/FCC/FDB/RMB/EQU), instructions.rs (mnemonic table
+                               built from the opcode tables), operand.rs (operand grammar and
+                               encoding, ported from ca69's insn.c); tests.rs checks golden/ (ca69's
+                               lwasm-made encoding tables, copied) and every_form.txt round trips
   src/disassembler/         — Disassembler (Motorola syntax), instruction_len, and trace/ (the
                                TraceRowAssembler; interrupt rows have no line, see vector());
                                every_form.txt is the golden every-opcode table, lwasm_check.py its

@@ -92,6 +92,17 @@ pub trait Target {
         parser: &mut Parser<'a>,
     ) -> Option<Result<Self::Directive<'a>, Error>>;
 
+    /// The directive a bare symbol names, when the target writes some
+    /// directives without a dot (the 6809's Motorola `ORG`, `FCB`, `EQU`):
+    /// the name, lowercase and without its dot, of a shared directive
+    /// (`org`, `byte`, `word`, `res`, `equ`) or of one of the target's own.
+    /// `name` is as written. A line's first symbol is a directive if this
+    /// names one, and `NAME EQU expr` is a symbol assignment when it maps
+    /// `EQU` to `equ`. The default has no aliases.
+    fn directive_alias(&self, _name: &str) -> Option<&'static str> {
+        None
+    }
+
     /// The state each pass starts from.
     fn initial_state(&self) -> Self::State;
 

@@ -1,0 +1,281 @@
+# 6809 indexed addressing (MC6809 datasheet, Figure 16 and Table 2).
+# Offset sizes are forced (see README.md); `,R` is the no-offset form.
+
+@cpu 6809
+@org $1000
+
+# Every instruction with indexed addressing, with prefixed opcodes and
+# the four index registers spread across them.
+adca ,x                 => a9 84
+adcb ,y                 => e9 a4
+adda ,u                 => ab c4
+addb ,s                 => eb e4
+addd ,x                 => e3 84
+anda ,y                 => a4 a4
+andb ,u                 => e4 c4
+asl ,s                  => 68 e4
+asr ,x                  => 67 84
+bita ,y                 => a5 a4
+bitb ,u                 => e5 c4
+clr ,s                  => 6f e4
+cmpa ,x                 => a1 84
+cmpb ,y                 => e1 a4
+cmpd ,u                 => 10 a3 c4
+cmps ,s                 => 11 ac e4
+cmpu ,x                 => 11 a3 84
+cmpx ,y                 => ac a4
+cmpy ,u                 => 10 ac c4
+com ,s                  => 63 e4
+dec ,x                  => 6a 84
+eora ,y                 => a8 a4
+eorb ,u                 => e8 c4
+inc ,s                  => 6c e4
+jmp ,x                  => 6e 84
+jsr ,y                  => ad a4
+lda ,u                  => a6 c4
+ldb ,s                  => e6 e4
+ldd ,x                  => ec 84
+lds ,y                  => 10 ee a4
+ldu ,u                  => ee c4
+ldx ,s                  => ae e4
+ldy ,x                  => 10 ae 84
+leas ,y                 => 32 a4
+leau ,u                 => 33 c4
+leax ,s                 => 30 e4
+leay ,x                 => 31 84
+lsl ,y                  => 68 a4
+lsr ,u                  => 64 c4
+neg ,s                  => 60 e4
+ora ,x                  => aa 84
+orb ,y                  => ea a4
+rol ,u                  => 69 c4
+ror ,s                  => 66 e4
+sbca ,x                 => a2 84
+sbcb ,y                 => e2 a4
+sta ,u                  => a7 c4
+stb ,s                  => e7 e4
+std ,x                  => ed 84
+sts ,y                  => 10 ef a4
+stu ,u                  => ef c4
+stx ,s                  => af e4
+sty ,x                  => 10 af 84
+suba ,y                 => a0 a4
+subb ,u                 => e0 c4
+subd ,s                 => a3 e4
+tst ,x                  => 6d 84
+
+# Every postbyte form with X.
+lda ,x                  => a6 84
+lda ,x+                 => a6 80
+lda ,x++                => a6 81
+lda ,-x                 => a6 82
+lda ,--x                => a6 83
+lda a,x                 => a6 86
+lda b,x                 => a6 85
+lda d,x                 => a6 8b
+lda <<0,x               => a6 00
+lda <<1,x               => a6 01
+lda <<15,x              => a6 0f
+lda <<-1,x              => a6 1f
+lda <<-16,x             => a6 10
+lda <0,x                => a6 88 00
+lda <1,x                => a6 88 01
+lda <127,x              => a6 88 7f
+lda <-1,x               => a6 88 ff
+lda <-128,x             => a6 88 80
+lda >0,x                => a6 89 00 00
+lda >1,x                => a6 89 00 01
+lda >$7fff,x            => a6 89 7f ff
+lda >-1,x               => a6 89 ff ff
+lda >-32768,x           => a6 89 80 00
+lda >$ffff,x            => a6 89 ff ff
+lda [,x]                => a6 94
+lda [,x++]              => a6 91
+lda [,--x]              => a6 93
+lda [a,x]               => a6 96
+lda [b,x]               => a6 95
+lda [d,x]               => a6 9b
+lda [<0,x]              => a6 98 00
+lda [<1,x]              => a6 98 01
+lda [<-128,x]           => a6 98 80
+lda [>0,x]              => a6 99 00 00
+lda [>$1234,x]          => a6 99 12 34
+lda [>-1,x]             => a6 99 ff ff
+
+# Every postbyte form with Y.
+lda ,y                  => a6 a4
+lda ,y+                 => a6 a0
+lda ,y++                => a6 a1
+lda ,-y                 => a6 a2
+lda ,--y                => a6 a3
+lda a,y                 => a6 a6
+lda b,y                 => a6 a5
+lda d,y                 => a6 ab
+lda <<0,y               => a6 20
+lda <<1,y               => a6 21
+lda <<15,y              => a6 2f
+lda <<-1,y              => a6 3f
+lda <<-16,y             => a6 30
+lda <0,y                => a6 a8 00
+lda <1,y                => a6 a8 01
+lda <127,y              => a6 a8 7f
+lda <-1,y               => a6 a8 ff
+lda <-128,y             => a6 a8 80
+lda >0,y                => a6 a9 00 00
+lda >1,y                => a6 a9 00 01
+lda >$7fff,y            => a6 a9 7f ff
+lda >-1,y               => a6 a9 ff ff
+lda >-32768,y           => a6 a9 80 00
+lda >$ffff,y            => a6 a9 ff ff
+lda [,y]                => a6 b4
+lda [,y++]              => a6 b1
+lda [,--y]              => a6 b3
+lda [a,y]               => a6 b6
+lda [b,y]               => a6 b5
+lda [d,y]               => a6 bb
+lda [<0,y]              => a6 b8 00
+lda [<1,y]              => a6 b8 01
+lda [<-128,y]           => a6 b8 80
+lda [>0,y]              => a6 b9 00 00
+lda [>$1234,y]          => a6 b9 12 34
+lda [>-1,y]             => a6 b9 ff ff
+
+# Every postbyte form with U.
+lda ,u                  => a6 c4
+lda ,u+                 => a6 c0
+lda ,u++                => a6 c1
+lda ,-u                 => a6 c2
+lda ,--u                => a6 c3
+lda a,u                 => a6 c6
+lda b,u                 => a6 c5
+lda d,u                 => a6 cb
+lda <<0,u               => a6 40
+lda <<1,u               => a6 41
+lda <<15,u              => a6 4f
+lda <<-1,u              => a6 5f
+lda <<-16,u             => a6 50
+lda <0,u                => a6 c8 00
+lda <1,u                => a6 c8 01
+lda <127,u              => a6 c8 7f
+lda <-1,u               => a6 c8 ff
+lda <-128,u             => a6 c8 80
+lda >0,u                => a6 c9 00 00
+lda >1,u                => a6 c9 00 01
+lda >$7fff,u            => a6 c9 7f ff
+lda >-1,u               => a6 c9 ff ff
+lda >-32768,u           => a6 c9 80 00
+lda >$ffff,u            => a6 c9 ff ff
+lda [,u]                => a6 d4
+lda [,u++]              => a6 d1
+lda [,--u]              => a6 d3
+lda [a,u]               => a6 d6
+lda [b,u]               => a6 d5
+lda [d,u]               => a6 db
+lda [<0,u]              => a6 d8 00
+lda [<1,u]              => a6 d8 01
+lda [<-128,u]           => a6 d8 80
+lda [>0,u]              => a6 d9 00 00
+lda [>$1234,u]          => a6 d9 12 34
+lda [>-1,u]             => a6 d9 ff ff
+
+# Every postbyte form with S.
+lda ,s                  => a6 e4
+lda ,s+                 => a6 e0
+lda ,s++                => a6 e1
+lda ,-s                 => a6 e2
+lda ,--s                => a6 e3
+lda a,s                 => a6 e6
+lda b,s                 => a6 e5
+lda d,s                 => a6 eb
+lda <<0,s               => a6 60
+lda <<1,s               => a6 61
+lda <<15,s              => a6 6f
+lda <<-1,s              => a6 7f
+lda <<-16,s             => a6 70
+lda <0,s                => a6 e8 00
+lda <1,s                => a6 e8 01
+lda <127,s              => a6 e8 7f
+lda <-1,s               => a6 e8 ff
+lda <-128,s             => a6 e8 80
+lda >0,s                => a6 e9 00 00
+lda >1,s                => a6 e9 00 01
+lda >$7fff,s            => a6 e9 7f ff
+lda >-1,s               => a6 e9 ff ff
+lda >-32768,s           => a6 e9 80 00
+lda >$ffff,s            => a6 e9 ff ff
+lda [,s]                => a6 f4
+lda [,s++]              => a6 f1
+lda [,--s]              => a6 f3
+lda [a,s]               => a6 f6
+lda [b,s]               => a6 f5
+lda [d,s]               => a6 fb
+lda [<0,s]              => a6 f8 00
+lda [<1,s]              => a6 f8 01
+lda [<-128,s]           => a6 f8 80
+lda [>0,s]              => a6 f9 00 00
+lda [>$1234,s]          => a6 f9 12 34
+lda [>-1,s]             => a6 f9 ff ff
+
+# PC-relative: n,PCR takes the target address and the offset is from the
+# end of the instruction; n,PC takes the offset itself.
+lda <$1010,pcr          => a6 8c 0d
+lda <$1003,pcr          => a6 8c 00
+lda <$1082,pcr          => a6 8c 7f
+lda <$f83,pcr           => a6 8c 80
+lda >$1010,pcr          => a6 8d 00 0c
+lda >$1004,pcr          => a6 8d 00 00
+lda >$2000,pcr          => a6 8d 0f fc
+lda >0,pcr              => a6 8d ef fc
+lda >$f000,pcr          => a6 8d df fc
+lda [<$1010,pcr]        => a6 9c 0d
+lda [>$1010,pcr]        => a6 9d 00 0c
+ldy <$1010,pcr          => 10 ae 8c 0c
+ldy >$1010,pcr          => 10 ae 8d 00 0b
+cmpu [>$1010,pcr]       => 11 a3 9d 00 0b
+leax <*,pcr             => 30 8c fd
+leax >*,pcr             => 30 8d ff fc
+lda <0,pc               => a6 8c 00
+lda <5,pc               => a6 8c 05
+lda <-1,pc              => a6 8c ff
+lda <127,pc             => a6 8c 7f
+lda <-128,pc            => a6 8c 80
+lda >5,pc               => a6 8d 00 05
+lda >$ffff,pc           => a6 8d ff ff
+lda [<5,pc]             => a6 9c 05
+lda [>5,pc]             => a6 9d 00 05
+
+# Extended indirect.
+lda [$1234]             => a6 9f 12 34
+lda [>$1234]            => a6 9f 12 34
+jmp [$fffe]             => 6e 9f ff fe
+ldy [$1234]             => 10 ae 9f 12 34
+stu [$1234]             => ef 9f 12 34
+
+# Symbols as offsets.
+@equ off 5
+@equ big $1234
+lda <<off,x             => a6 05
+lda <off,y              => a6 a8 05
+lda >off,u              => a6 c9 00 05
+lda [<off,s]            => a6 f8 05
+lda >big,x              => a6 89 12 34
+lda [>big,y]            => a6 b9 12 34
+
+# Illegal forms.
+lda [,x+]               => error
+lda [,-y]               => error
+lda [<<1,x]             => error
+lda <<1,pcr             => error
+lda <<16,x              => error
+lda <<-17,x             => error
+lda <128,x              => error
+lda <-129,x             => error
+lda <$1083,pcr          => error
+lda <128,pc             => error
+lda ,pc                 => error
+lda ,pcr                => error
+lda ,pc+                => error
+lda a,pc                => error
+lda 1,x+                => error
+lda [<$12]              => error
+leax $1234              => error

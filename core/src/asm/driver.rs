@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use super::Target;
 use super::error::Error;
 use super::eval::evaluate;
+use super::parser::CURRENT_ADDRESS;
 use super::statement::{ByteOperand, Directive, Statement, TargetStatement, parse_program};
 use crate::location::Location;
 
@@ -84,6 +85,7 @@ pub fn assemble_with_pass_limit<T: Target>(
 
     let segments = run_pass(target, &statements, &mut symbols, &mut sizes, true)?;
     check_overlaps(&segments)?;
+    symbols.remove(CURRENT_ADDRESS);
 
     Ok(AssembledOutput { segments, symbols })
 }
@@ -174,6 +176,19 @@ fn run_pass<'a, T: Target>(
 
     for (i, (statement, location)) in statements.iter().enumerate() {
         let location = *location;
+        // `*` is the address this statement starts at, and undefined before
+        // the first `.org`.
+        match current {
+            Some(seg) => {
+                symbols.insert(
+                    CURRENT_ADDRESS.to_string(),
+                    segments[seg].next_address() as u32,
+                );
+            }
+            None => {
+                symbols.remove(CURRENT_ADDRESS);
+            }
+        }
         match statement {
             Statement::Label(name) => match current {
                 Some(seg) => {

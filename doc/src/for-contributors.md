@@ -166,7 +166,8 @@ and `emma65::disassembler` are re-exports of `mos6502::assembler` and
   operands), `.word`, `.res`, and `.setcpu`; symbols are defined via
   `FOO = expr`, `FOO .equ expr`, or a label on an instruction
   (`my_routine:  LDA #$55`). Expressions support arithmetic, logical,
-  bitwise, and shift operators over symbols and literals, plus the classic
+  bitwise, and shift operators over symbols and literals, `*` for the
+  current line's address, plus the classic
   6502-assembler `<`/`>` unary LSB/MSB extractors (e.g. `LDA #<label`);
   multi-pass resolution handles forward references and picks the zero-page
   addressing mode once an operand's value is known. Output segments are
@@ -177,6 +178,13 @@ and `emma65::disassembler` are re-exports of `mos6502::assembler` and
   directives, and the multi-pass driver. The 6502 plugs in as an
   `asm::Target`, which parses its mnemonics and operands, handles `.setcpu`,
   encodes each instruction, and stores `.word` low byte first.
+  `emma09::assembler` is the 6809's target: Motorola syntax (what the 6809
+  disassembler writes), the operand rules of the ca69 assembler, the
+  Motorola directive spellings (`ORG`, `FCB`, `FCC`, `FDB`, `RMB`,
+  `NAME EQU expr`) through `Target::directive_alias`, `SETDP` for the
+  assumed direct page, and `.word`/`FDB` high byte first. Its tests
+  assemble ca69's golden encoding tables (`emma09/src/assembler/golden/`)
+  and the disassembler's every-opcode table back to their bytes.
 - **`disassembler`** — decodes bus memory into human-readable instruction
   listings via side-effect-free `peek` reads, sharing the same opcode decode
   table and variant logic as the CPU (see [CPU](#cpu) above); its `trace`
