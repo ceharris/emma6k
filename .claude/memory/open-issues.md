@@ -18,5 +18,7 @@ Checked 2026-11-26; still open:
 
 - **#667, unmapped-write warnings in the debugger** (filed 2026-11-26). Memory edit, fill, load and assembly into unmapped space silently do nothing: `Bus::patch` drops them, and so does `Bus::write` under the default `unmapped-policy = "ignore"`. The proposal is a debugger-side warning, per [[consumer-side-device-logging]]. **If the user reports that "writes have no effect", check the profile's memory map first.** Snake, for example, has only 4 KB of RAM, so nothing is mapped at `$1000–$DFFF`.
 
+- **#688, 6502 assembler error for WDC-only instructions** (filed 2026-11-28). Under the 65C02, `STP`, `WAI`, `RMBn`/`SMBn`/`BBRn`/`BBSn` report "addressing mode not supported by …"; the proposal is to say the instruction needs `.setcpu "wdc65c02"` when only the WDC table has the mnemonic. Pre-existing, so it stayed out of step 3 Unit 4 (#687).
+
 **Why:** several older notes said to "ask before closing" issues that turned out to be closed already. This list holds only what was actually open on 2026-11-26.
 **How to apply:** re-check an issue's state before acting on it. Don't close an epic without asking.
