@@ -85,7 +85,7 @@ metadata:
 - Core changes: `[`/`]` tokens; `*` as an operand is the current address (`parser::CURRENT_ADDRESS`, a symbol named `*` the driver sets before each statement and drops from the output) — the 6502 gets it too; `Target::directive_alias` (default none) makes a bare symbol a directive, and `NAME EQU expr` an assignment.
 - Known gap: the shared `.byte`/`FCB` rejects negative values (`FCB -1`), as the 6502's always has; ca69 accepts -128..255. Left alone to keep the 6502 unchanged; a candidate follow-up. `FCC` takes only a quoted string (no `/delimiter/` form), and labels still need a colon.
 
-**What step 3 Unit 6 built (2026-11-28), for Unit 7:**
+**What step 3 Unit 6 built (merged #690, 2026-11-28), for Unit 7:**
 - `assembler.rs` dispatches with `assemble(Family, source)`: the preview reads the family from `CpuDescriptionState` (the CPU is out of `CpuState` while it runs; no session → 6502), and `assemble_and_patch` uses `cpu.family()`. `require_assembler` is gone, since the `Family` match is exhaustive. `describe_6809()` and the frontend `DESCRIPTION_6809` fixture now say `assembler: true`; the description field and the panel's "no assembler" notice stay as a generic gate that no family uses.
 - The plan assumed the panel had placeholder text; it had none, so Unit 6 added one: `assemblerPlaceholder.ts` (an example program per family) in a CodeMirror `Compartment`, reconfigured when `description.family` changes. Both examples are checked to assemble (by hand, not by a test).
 - Wiki: `the-debugger.md` has a "Using a 6809 Profile" subsection under Profiles (panel differences, 6809 assembler syntax, a `$C000` walkthrough), and the Assembler section no longer says there's no 6809 assembler.
