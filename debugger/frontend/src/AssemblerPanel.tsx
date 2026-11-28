@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { EditorState, Extension, Text } from "@codemirror/state";
-import { EditorView, KeyBinding, keymap, lineNumbers } from "@codemirror/view";
+import { Compartment, EditorState, Extension, Text } from "@codemirror/state";
+import { EditorView, KeyBinding, keymap, lineNumbers, placeholder } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentLess, insertTab } from "@codemirror/commands";
 import { indentUnit } from "@codemirror/language";
 import { Diagnostic, forEachDiagnostic, lintGutter, setDiagnostics } from "@codemirror/lint";
@@ -8,6 +8,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { DockviewPanelApi } from "dockview-react";
 import { open as openFileDialog, save as saveFileDialog } from "@tauri-apps/plugin-dialog";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { assemblerPlaceholder } from "./assemblerPlaceholder";
 import { useCpuDescription } from "./CpuDescriptionContext";
 import { useEditMenuOverride } from "./EditMenuContext";
 import { useExecutionContext } from "./ExecutionContext";
@@ -194,6 +195,8 @@ export default function AssemblerPanel({ dockPanelApi }: AssemblerPanelProps = {
    * panel instance from before that fix), not as the primary fix.
    */
   const nativeDialogInFlightRef = useRef(false);
+  /** Holds the empty editor's example program, swapped when the CPU family changes. */
+  const placeholderCompartmentRef = useRef(new Compartment());
   const editMenu = useEditMenuOverride();
   const { execState } = useExecutionContext();
   const [report, setReport] = useState<AssembleReport | null>(null);
@@ -287,9 +290,10 @@ export default function AssemblerPanel({ dockPanelApi }: AssemblerPanelProps = {
   // this one item needs syncing (mirrors `set_memory_menu_enabled`'s call
   // site in `MemoryPanel.tsx`).
   //
-  // Assemble… is also disabled for a CPU the description says has no assembler (the
-  // 6809, so far); the editor and its file commands keep working.
+  // Assemble… is also disabled for a CPU the description says has no assembler (every
+  // family has one today); the editor and its file commands keep working.
   const description = useCpuDescription();
+  const family = description?.family;
   const hasAssembler = description?.assembler ?? true;
   const lastAssemblerMenuEnabledRef = useRef<boolean | null>(null);
   useEffect(() => {
@@ -514,6 +518,7 @@ export default function AssemblerPanel({ dockPanelApi }: AssemblerPanelProps = {
       indentUnit.of("\t"),
       keymap.of([tabBinding, ...defaultKeymap, ...historyKeymap]),
       assemblerEditorTheme,
+      placeholderCompartmentRef.current.of(placeholder(assemblerPlaceholder(undefined))),
       // Future extension point (out of scope for this unit): a
       // `StreamLanguage`-based 6502/65C02 syntax highlighter slots in here
       // as one more array entry once it exists — no rework of mount/
@@ -602,6 +607,16 @@ export default function AssemblerPanel({ dockPanelApi }: AssemblerPanelProps = {
     // construction effect — re-running this on every context change would
     // tear down and rebuild the whole editor.
   }, []);
+
+  // Shows an example in the loaded CPU's syntax while the editor is empty. Declared after
+  // the construction effect so the view exists on the first run.
+  useEffect(() => {
+    viewRef.current?.dispatch({
+      effects: placeholderCompartmentRef.current.reconfigure(
+        placeholder(assemblerPlaceholder(family)),
+      ),
+    });
+  }, [family]);
 
   /** Dismiss the discard-changes confirmation on Escape while it is open. */
   useEffect(() => {

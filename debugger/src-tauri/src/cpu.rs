@@ -509,8 +509,7 @@ pub fn describe_6809() -> CpuDescription {
         },
         byte_order: ByteOrder::Big,
         max_instruction_len: 5,
-        // The Assembler panel has no 6809 assembler yet.
-        assembler: false,
+        assembler: true,
     }
 }
 

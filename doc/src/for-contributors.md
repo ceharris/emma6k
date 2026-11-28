@@ -71,8 +71,7 @@ A second CPU, the Motorola 6809, is being added in its own crate, `emma09`,
 built on `emma6k-core` alone. Its instruction set, interrupts and
 configuration are in place, and it passes W. Schwotzer's MC6809 CPU test
 suite. It runs from the command line (`emma09`, or `emma6k` with
-`cpu-variant = "6809"`) and in the debugger, though the debugger's Assembler
-panel doesn't support it yet.
+`cpu-variant = "6809"`) and in the debugger, including its Assembler panel.
 
 ## Bus
 
