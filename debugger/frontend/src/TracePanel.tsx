@@ -171,6 +171,25 @@ export default function TracePanel() {
     };
   }, []);
 
+  // A profile load ends the previous session's trace (the backend finishes any recording
+  // and forgets the file, whose rows only decode with the CPU that recorded them), so
+  // drop its rows and toolbar state too.
+  useEffect(() => {
+    const unlistenLoaded = listen("session-loaded", () => {
+      setRecording(false);
+      setTracePath(null);
+      setPaused(false);
+      setRows([]);
+      setTotalRows(0);
+      setStartRow(0);
+      setSelectedSeq(null);
+      setError(null);
+    });
+    return () => {
+      unlistenLoaded.then((f) => f());
+    };
+  }, []);
+
   // Live-follow: while recording and not paused, re-fetch the tail window on
   // every halt (each step) and run-stop (end of a free run).
   useEffect(() => {

@@ -102,3 +102,43 @@ export function snapshot6502(
     ...rest,
   };
 }
+
+/** 6809 register values, any of which a test can override; D is A:B. */
+export interface Registers6809 {
+  a: number;
+  b: number;
+  dp: number;
+  x: number;
+  y: number;
+  u: number;
+  s: number;
+  pc: number;
+  cc: number;
+}
+
+/** A 6809 register snapshot: these defaults, then `overrides`, applied by register. */
+export function snapshot6809(
+  overrides: Partial<Registers6809> & Partial<Omit<RegisterSnapshot, "values" | "pc">> = {},
+): RegisterSnapshot {
+  const { a, b, dp, x, y, u, s, pc, cc, ...rest } = {
+    a: 0x12,
+    b: 0x34,
+    dp: 0x00,
+    x: 0xc000,
+    y: 0x0102,
+    u: 0x7e00,
+    s: 0x7fe1,
+    pc: 0xe000,
+    cc: 0x54,
+    ...overrides,
+  };
+  return {
+    values: { A: a, B: b, D: (a << 8) | b, DP: dp, X: x, Y: y, U: u, S: s, PC: pc, CC: cc },
+    pc,
+    changed_flags: 0,
+    cpu_stopped: false,
+    cpu_waiting: false,
+    breakpoint_hit: false,
+    ...rest,
+  };
+}

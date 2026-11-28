@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ExecutionProvider, useExecutionContext } from "./ExecutionContext";
-import { snapshot6502 as snapshot } from "./test/cpuFixtures";
+import { snapshot6502 as snapshot, snapshot6809 } from "./test/cpuFixtures";
 import { expectHookThrows } from "./test/expectHookThrows";
 import { emitMockEvent, invoke, resetTauriMocks } from "./test/tauriMock";
 
@@ -55,6 +55,18 @@ describe("ExecutionProvider", () => {
     act(() => emitMockEvent("debugger-running-tick", undefined));
 
     await waitFor(() => expect(result.current.lastSnapshot?.pc).toBe(0xabcd));
+    expect(invoke).toHaveBeenCalledWith("get_registers");
+  });
+
+  it("replaces the previous session's snapshot when a session-loaded event arrives", async () => {
+    const { result } = renderHook(() => useExecutionContext(), { wrapper: ExecutionProvider });
+    act(() => result.current.onStep(snapshot({ pc: 0x8000 })));
+
+    vi.mocked(invoke).mockResolvedValueOnce(snapshot6809({ pc: 0xe000 }));
+    act(() => emitMockEvent("session-loaded", undefined));
+
+    await waitFor(() => expect(result.current.lastSnapshot?.pc).toBe(0xe000));
+    expect(result.current.lastSnapshot?.values.D).toBe(0x1234);
     expect(invoke).toHaveBeenCalledWith("get_registers");
   });
 });

@@ -42,6 +42,19 @@ profile loads:
   byte first.
 - The **Assembler** assembles 6809 source.
 
+You can switch between 6502 and 6809 profiles with New Profile, Open Profile
+or Open Recent without restarting the debugger. A profile's watchpoints,
+breakpoints and memory variables are files in its directory, so a copy of
+another profile's files may name things the new CPU doesn't have:
+
+- A `watchpoints.emw` that names a register or flag the CPU lacks (the 6502's
+  `P` or `` `D ``, say) loads with a compile error shown in the Watchpoints
+  panel, and the rest of the profile loads normally. The file is left as it
+  is, and the panel won't edit it until you correct it by hand and reload.
+- Breakpoints are addresses, and still apply at those addresses.
+- Memory variables keep their names and addresses, and read their values in
+  the new CPU's byte order.
+
 The 6809 assembler takes Motorola mnemonics and operands, the same syntax
 the Disassembly panel shows, so a line copied from there assembles back to
 the same bytes:
@@ -284,6 +297,9 @@ interleaving as the Disassembly panel; while recording and unpaused, the
 view auto-follows the newest instructions. Clicking a row populates a Bus
 Operations pane below the log with every bus read or write that instruction
 performed.
+
+Switching or reloading a profile stops any recording and clears the view.
+The file stays on disk, where `emma6k-tracer` can still read it.
 
 ### Log
 

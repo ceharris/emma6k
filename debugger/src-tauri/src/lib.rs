@@ -460,6 +460,13 @@ pub(crate) async fn load_or_reload_session(app: &AppHandle, profile_dir: &Path) 
     // console transport unwinds (see InternalPipeTransport::drop) rather than
     // leaking alongside the new session's.
     *app.state::<CpuState>().0.lock().unwrap() = None;
+    // Dropping the CPU above closed any recording's trace channel; finish it and
+    // forget the file, which the next session's CPU may not be able to decode.
+    app.state::<trace::TraceState>()
+        .0
+        .lock()
+        .unwrap()
+        .end_session();
     *app.state::<terminal::TerminalTx>().0.lock().unwrap() = None;
     app.state::<terminal::TerminalHistory>()
         .0
@@ -659,20 +666,17 @@ pub(crate) async fn load_or_reload_session(app: &AppHandle, profile_dir: &Path) 
                 .lock()
                 .unwrap() = loaded_breakpoints;
 
-            // The Symbols panel has no per-panel state of its own to reset —
-            // it just re-fetches `get_symbols` on this broadcast.
-            let _ = app.emit("symbols-changed", ());
-
             // The three composited-device panels (Display, LED Matrix, LCD Display) are
             // long-lived and each fetch their device's geometry exactly once, on mount, so a
             // reload that lands on a profile with a different geometry (e.g. a changed LCD
             // `geometry=` attribute) left them showing the stale dimensions/colors until closed
             // and reopened (issue #605). They each re-fetch their own `get_*_geometry` on this
             // broadcast instead. Its payload is the new session's CPU description, which the
-            // panels that render registers, flags and interrupt controls follow.
+            // panels that render registers, flags and interrupt controls follow. It's sent
+            // below, once the CPU is in `CpuState`, so a panel that re-fetches on it (the
+            // register snapshot does) finds the new session rather than "CPU not ready".
             let description = cpu.description();
             *app.state::<cpu::CpuDescriptionState>().0.lock().unwrap() = Some(description.clone());
-            let _ = app.emit("session-loaded", description);
 
             // Reset the rest of the per-panel state that assumes one
             // long-lived session, so nothing from the previous profile lingers.
@@ -697,6 +701,10 @@ pub(crate) async fn load_or_reload_session(app: &AppHandle, profile_dir: &Path) 
             *app.state::<cpu_bus::UiIrqSourceState>().0.lock().unwrap() = Some(ui_irq_source);
             *app.state::<cpu_bus::UiFirqSourceState>().0.lock().unwrap() = ui_firq_source;
             *app.state::<CpuState>().0.lock().unwrap() = Some(cpu);
+            let _ = app.emit("session-loaded", description);
+            // The Symbols panel has no per-panel state of its own to reset — it just
+            // re-fetches `get_symbols`, which needs the CPU in `CpuState`, on this broadcast.
+            let _ = app.emit("symbols-changed", ());
 
             emit_status(
                 app,

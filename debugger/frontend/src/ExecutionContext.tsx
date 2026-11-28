@@ -38,13 +38,18 @@ export function ExecutionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    const unlistenTick = listen("debugger-running-tick", () => {
+    const refresh = () => {
       invoke<RegisterSnapshot>("get_registers")
         .then((snap) => setLastSnapshot(snap))
         .catch(() => {});
-    });
+    };
+    const unlistenTick = listen("debugger-running-tick", refresh);
+    // A profile load replaces the CPU, possibly with another family's, so the previous
+    // session's snapshot no longer matches the registers the panels now describe.
+    const unlistenLoaded = listen("session-loaded", refresh);
     return () => {
       unlistenTick.then((f) => f());
+      unlistenLoaded.then((f) => f());
     };
   }, []);
 

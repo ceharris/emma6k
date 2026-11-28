@@ -1,3 +1,4 @@
+import { act } from "react";
 import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CpuDescriptionProvider } from "./CpuDescriptionContext";
@@ -7,7 +8,7 @@ import StatusBar, { formatCycles, splitSpeed } from "./StatusBar";
 import { stoppedLabel, waitingLabel } from "./statusLabels";
 import { DESCRIPTION_6502, DESCRIPTION_6809 } from "./test/cpuFixtures";
 import type { CpuDescription } from "./cpuDescription";
-import { invoke, resetTauriMocks } from "./test/tauriMock";
+import { emitMockEvent, invoke, resetTauriMocks } from "./test/tauriMock";
 
 describe("splitSpeed", () => {
   it("splits a value and unit separated by a space", () => {
@@ -135,5 +136,19 @@ describe("StatusBar interrupt controls", () => {
     fireEvent.click(firq);
     await waitFor(() => expect(invoke).toHaveBeenCalledWith("release_firq"));
     await waitFor(() => expect(firq).not.toHaveClass("active"));
+  });
+
+  it("adds FIRQ when a 6809 profile loads, and drops it on a return to the 6502", async () => {
+    renderWith(DESCRIPTION_6502);
+    expect(await screen.findByTitle("Assert/Release IRQ")).toBeInTheDocument();
+    expect(screen.queryByTitle("Assert/Release FIRQ")).not.toBeInTheDocument();
+
+    act(() => emitMockEvent("session-loaded", DESCRIPTION_6809));
+    expect(await screen.findByTitle("Assert/Release FIRQ")).toBeInTheDocument();
+    expect(screen.getByTitle("Trigger NMI")).toBeInTheDocument();
+
+    act(() => emitMockEvent("session-loaded", DESCRIPTION_6502));
+    await waitFor(() => expect(screen.queryByTitle("Assert/Release FIRQ")).not.toBeInTheDocument());
+    expect(screen.getByTitle("Assert/Release IRQ")).toBeInTheDocument();
   });
 });
