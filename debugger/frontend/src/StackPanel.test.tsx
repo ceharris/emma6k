@@ -1,10 +1,12 @@
 import { render, screen, waitFor } from "@testing-library/react";
+import { act } from "react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { CpuDescriptionProvider } from "./CpuDescriptionContext";
 import StackPanel from "./StackPanel";
 import { buildRows, StackSnapshot } from "./stackRows";
-import { DESCRIPTION_6502 } from "./test/cpuFixtures";
-import { invoke, resetTauriMocks } from "./test/tauriMock";
+import type { CpuDescription } from "./cpuDescription";
+import { DESCRIPTION_6502, DESCRIPTION_6809 } from "./test/cpuFixtures";
+import { emitMockEvent, invoke, resetTauriMocks } from "./test/tauriMock";
 
 /** A 6502 stack: page 1, each byte holding its own page offset, S at `s`. */
 function stack6502(s: number): StackSnapshot {
@@ -71,6 +73,23 @@ describe("buildRows on a stack that isn't page-fixed", () => {
   });
 });
 
+/** A 6809 stack window: S at $7FE1, 32 bytes below it and 8 from S up, each byte its
+ *  index in the window. */
+const STACK_6809: StackSnapshot = {
+  pointer: 0x7fe1,
+  top: 0x7fe1,
+  base: 0x7fc1,
+  bytes: Array.from({ length: 40 }, (_, i) => i),
+};
+
+function renderStackPanel() {
+  render(
+    <CpuDescriptionProvider>
+      <StackPanel />
+    </CpuDescriptionProvider>,
+  );
+}
+
 describe("StackPanel", () => {
   beforeEach(() => {
     resetTauriMocks();
@@ -82,15 +101,58 @@ describe("StackPanel", () => {
   });
 
   it("shows the 6502 stack's page 1 addresses, wrapping around the page", async () => {
-    render(
-      <CpuDescriptionProvider>
-        <StackPanel />
-      </CpuDescriptionProvider>,
-    );
+    renderStackPanel();
     // The second row follows $01FE/$01FF with $0100 once the description says the stack is
     // page-fixed.
     await waitFor(() => expect(screen.getByText("0100")).toBeInTheDocument());
     expect(screen.getByText("01FE")).toBeInTheDocument();
     expect(screen.queryByText("0200")).not.toBeInTheDocument();
+  });
+});
+
+describe("StackPanel with the 6809 description", () => {
+  let session: { description: CpuDescription; stack: StackSnapshot };
+
+  beforeEach(() => {
+    resetTauriMocks();
+    session = { description: DESCRIPTION_6809, stack: STACK_6809 };
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "get_cpu_description") return session.description;
+      if (cmd === "get_stack") return session.stack;
+      return undefined;
+    });
+  });
+
+  /** The rows' addresses, top to bottom. */
+  function addresses(): string[] {
+    return Array.from(document.querySelectorAll(".stack-addr")).map((el) => el.textContent ?? "");
+  }
+
+  it("shows full addresses from S upward, marking the row that holds S", async () => {
+    renderStackPanel();
+
+    await waitFor(() => expect(addresses()[0]).toBe("7FE0"));
+    expect(addresses().slice(0, 3)).toEqual(["7FE0", "7FE2", "7FE4"]);
+    const active = document.querySelector(".stack-row-active")!;
+    expect(active.querySelector(".stack-addr")!.textContent).toBe("7FE0");
+    // $7FE0 is below S, so it shows as a placeholder; S's own byte, $7FE1, is 32nd in the
+    // window.
+    expect(active.querySelector(".stack-lo")).toHaveClass("stack-placeholder");
+    expect(active.querySelector(".stack-hi")!.textContent).toBe("20");
+  });
+
+  it("switches from page 1 to the 6809's window when a 6809 profile loads", async () => {
+    session = { description: DESCRIPTION_6502, stack: stack6502(0xfd) };
+    renderStackPanel();
+    await waitFor(() => expect(screen.getByText("01FE")).toBeInTheDocument());
+
+    // The backend sends session-loaded, then debugger-halted, after a profile load.
+    session = { description: DESCRIPTION_6809, stack: STACK_6809 };
+    act(() => emitMockEvent("session-loaded", DESCRIPTION_6809));
+    act(() => emitMockEvent("debugger-halted", 0xe000));
+
+    await waitFor(() => expect(addresses()[0]).toBe("7FE0"));
+    expect(screen.queryByText("01FE")).not.toBeInTheDocument();
+    expect(screen.queryByText("0100")).not.toBeInTheDocument();
   });
 });

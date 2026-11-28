@@ -49,6 +49,18 @@ impl TraceData {
             writer_handle: None,
         }
     }
+
+    /// Ends the outgoing session's trace once its CPU has been dropped: waits for a
+    /// recording's writer to flush and exit (dropping the CPU drops its trace callback,
+    /// which closes the writer's channel), then forgets the file. A trace's rows only
+    /// decode with the CPU family that recorded them and that session's symbols, so the
+    /// next profile, which may have a different CPU, starts with no trace.
+    pub fn end_session(&mut self) {
+        if let Some(handle) = self.writer_handle.take() {
+            let _ = handle.join();
+        }
+        *self = Self::new();
+    }
 }
 
 impl Default for TraceData {
@@ -492,5 +504,55 @@ mod tests {
         let writes = irq.bus_ops.iter().filter(|op| op.op == "Write").count();
         assert_eq!(writes, 12);
         assert_eq!(rows[1].registers["S"], 0x8000 - 12);
+    }
+
+    #[test]
+    fn ending_a_session_finishes_its_recording_and_forgets_the_file() {
+        let bus = Bus::config()
+            .ram_with_fill(AddressRange::new(0x0000, 0xffff), 0xea) // NOP
+            .unwrap()
+            .build();
+        let mut cpu = emma65::emulator::Cpu::builder(emma65::emulator::CpuVariant::Wdc65C02)
+            .bus(bus)
+            .build()
+            .unwrap();
+        cpu.registers_mut().pc = 0x1000;
+
+        let dir = std::env::temp_dir().join(format!(
+            "emma6k-trace-end-session-{:?}",
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("session.e65t");
+        let mut data = TraceData::new();
+        let (callback, handle) =
+            start_writer(File::create(&path).unwrap(), cpu.variant(), &data.row_index);
+        cpu.set_trace_callback(Some(callback));
+        data.path = Some(path.clone());
+        data.recording = true;
+        data.writer_handle = Some(handle);
+        for _ in 0..3 {
+            cpu.step(None, false);
+        }
+
+        // A profile reload drops the CPU, and its trace callback with it, while recording.
+        drop(cpu);
+        data.end_session();
+
+        assert!(data.path.is_none());
+        assert!(!data.recording);
+        assert!(data.writer_handle.is_none());
+        assert!(data.row_index.lock().unwrap().is_empty());
+        // The writer finished the file before end_session returned.
+        let reader = BinaryTraceReader::<File, emma65::emulator::cpu::Registers>::new(
+            File::open(&path).unwrap(),
+        )
+        .unwrap();
+        let instructions = reader
+            .map(|record| record.unwrap())
+            .filter(|record| matches!(record.kind, TraceKind::Registers(_)))
+            .count();
+        assert_eq!(instructions, 3);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

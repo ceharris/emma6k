@@ -1,12 +1,20 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ReactNode, useEffect } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ExecutionProvider, useExecutionContext } from "./ExecutionContext";
 import { CpuDescriptionProvider } from "./CpuDescriptionContext";
 import RegisterPanel from "./RegisterPanel";
-import { DESCRIPTION_6502, snapshot6502 as snapshot } from "./test/cpuFixtures";
-import { invoke, resetTauriMocks } from "./test/tauriMock";
+import { act } from "react";
+import type { CpuDescription } from "./cpuDescription";
+import type { RegisterSnapshot } from "./RegisterPanel";
+import {
+  DESCRIPTION_6502,
+  DESCRIPTION_6809,
+  snapshot6502 as snapshot,
+  snapshot6809,
+} from "./test/cpuFixtures";
+import { emitMockEvent, invoke, resetTauriMocks } from "./test/tauriMock";
 
 /** Drives `execState` via the real `ExecutionContext` before rendering children, so tests can exercise `isEditable`. */
 function ExecStateSetter({ execState }: { execState: "stopped" | "stepping" | "running" }) {
@@ -262,5 +270,130 @@ describe("RegisterPanel", () => {
     await user.click(within(flagsCell).getByText("-"));
     await user.keyboard("{Enter}");
     expect(invoke).toHaveBeenCalledWith("set_register", { name: "CC", value: 0x03 });
+  });
+});
+
+/** The register names in each of the panel's two tables, in order. */
+function tableRegisterNames(): string[][] {
+  return Array.from(document.querySelectorAll(".reg-table")).map((table) =>
+    Array.from(table.querySelectorAll(".reg-name")).map((cell) => cell.textContent ?? ""),
+  );
+}
+
+/** Answers `get_cpu_description` and `get_registers` from whichever session is current. */
+function mockSession(session: { description: CpuDescription; snapshot: RegisterSnapshot }) {
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    if (cmd === "get_cpu_description") return session.description;
+    if (cmd === "get_registers" || cmd === "set_register") return session.snapshot;
+    return undefined;
+  });
+}
+
+describe("RegisterPanel with the 6809 description", () => {
+  it("groups A, B, D, DP, X and Y as data, and U, S, PC and CC as addresses", async () => {
+    mockSession({ description: DESCRIPTION_6809, snapshot: snapshot6809() });
+    renderPanel();
+
+    await screen.findByText("DP");
+    expect(tableRegisterNames()).toEqual([
+      ["A", "B", "D", "DP", "X", "Y"],
+      ["U", "S", "PC", "CC"],
+    ]);
+  });
+
+  it("shows each register at its own width, and CC's flags by their 6809 labels", async () => {
+    // CC = $54: F, I and Z set.
+    mockSession({ description: DESCRIPTION_6809, snapshot: snapshot6809() });
+    renderPanel();
+
+    const row = async (name: string) => (await screen.findByText(name)).closest("tr")!;
+    expect(within(await row("A")).getByText("12")).toBeInTheDocument();
+    expect(within(await row("B")).getByText("34")).toBeInTheDocument();
+    expect(within(await row("D")).getByText("1234")).toBeInTheDocument();
+    expect(within(await row("DP")).getByText("00")).toBeInTheDocument();
+    expect(within(await row("X")).getByText("C000")).toBeInTheDocument();
+    expect(within(await row("U")).getByText("7E00")).toBeInTheDocument();
+    expect(within(await row("S")).getByText("7FE1")).toBeInTheDocument();
+    expect(within(await row("PC")).getByText("E000")).toBeInTheDocument();
+    expect(within(await row("CC")).getByText("54")).toBeInTheDocument();
+    // An 8-bit data register gets an ASCII hint; D, 16 bits wide, doesn't.
+    expect(within(await row("B")).getByText("'4'")).toBeInTheDocument();
+    expect(within(await row("D")).queryByText(/^'.*'$/)).not.toBeInTheDocument();
+    expect(document.querySelector(".reg-flags")!.textContent).toBe("-F-I-Z--");
+  });
+
+  it("edits D and U as 16-bit registers and DP as an 8-bit one", async () => {
+    const user = userEvent.setup();
+    mockSession({ description: DESCRIPTION_6809, snapshot: snapshot6809() });
+    renderPanel();
+
+    const edit = async (name: string, current: string, typed: string) => {
+      const row = (await screen.findByText(name)).closest("tr")!;
+      await user.dblClick(within(row).getByText(current));
+      const input = within(row).getByRole("textbox");
+      await user.clear(input);
+      await user.type(input, `${typed}{Enter}`);
+      return input;
+    };
+
+    await edit("D", "1234", "BEEF");
+    expect(invoke).toHaveBeenCalledWith("set_register", { name: "D", value: 0xbeef });
+    await edit("U", "7E00", "-2");
+    expect(invoke).toHaveBeenCalledWith("set_register", { name: "U", value: 0xfffe });
+
+    const dp = await edit("DP", "00", "100");
+    expect(dp).toHaveClass("invalid");
+    expect(invoke).not.toHaveBeenCalledWith("set_register", { name: "DP", value: 0x100 });
+  });
+
+  it("toggles the 6809's E flag in a CC edit", async () => {
+    const user = userEvent.setup();
+    mockSession({ description: DESCRIPTION_6809, snapshot: snapshot6809({ cc: 0x00 }) });
+    renderPanel();
+    await screen.findByText("CC");
+
+    const flagsCell = document.querySelector(".reg-flags") as HTMLElement;
+    await user.dblClick(flagsCell.querySelector(".flag-char")!);
+    // Every flag is clear, so each shows "-"; the first is E, bit 7.
+    await user.click(within(flagsCell).getAllByText("-")[0]);
+    await user.keyboard("{Enter}");
+    expect(invoke).toHaveBeenCalledWith("set_register", { name: "CC", value: 0x80 });
+  });
+
+  it("switches from the 6502's registers to the 6809's when a 6809 profile loads", async () => {
+    const session = { description: DESCRIPTION_6502, snapshot: snapshot() };
+    mockSession(session);
+    renderPanel();
+    await screen.findByText("P");
+    expect(tableRegisterNames()).toEqual([
+      ["A", "X", "Y"],
+      ["PC", "S", "P"],
+    ]);
+
+    session.description = DESCRIPTION_6809;
+    session.snapshot = snapshot6809();
+    act(() => emitMockEvent("session-loaded", DESCRIPTION_6809));
+
+    await screen.findByText("CC");
+    expect(tableRegisterNames()).toEqual([
+      ["A", "B", "D", "DP", "X", "Y"],
+      ["U", "S", "PC", "CC"],
+    ]);
+    // The 6809's own values, not the 6502 session's left under the new names.
+    await waitFor(() =>
+      expect(within(screen.getByText("D").closest("tr")!).getByText("1234")).toBeInTheDocument(),
+    );
+    expect(within(screen.getByText("S").closest("tr")!).getByText("7FE1")).toBeInTheDocument();
+    expect(screen.queryByText("P")).not.toBeInTheDocument();
+
+    // And back again.
+    session.description = DESCRIPTION_6502;
+    session.snapshot = snapshot();
+    act(() => emitMockEvent("session-loaded", DESCRIPTION_6502));
+    await screen.findByText("P");
+    await waitFor(() =>
+      expect(within(screen.getByText("S").closest("tr")!).getByText("FD")).toBeInTheDocument(),
+    );
+    expect(screen.queryByText("CC")).not.toBeInTheDocument();
   });
 });
