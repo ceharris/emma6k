@@ -7,26 +7,36 @@
 //! is a pure, deterministic function of the source text, so a second call is
 //! cheap and avoids needing `AssembledProgram` to be `Serialize`.
 //!
-//! Only the 6502 has an assembler so far. For a CPU whose description says it has
-//! none, both commands refuse, and the panel disables itself.
+//! Each CPU family has its own assembler (`emma65::assembler` for the 6502,
+//! `emma09::assembler` for the 6809), and both produce the same
+//! `AssembledProgram`, so only the call to `assemble` depends on the family.
 
 use tauri::{AppHandle, Emitter, State};
 
+use emma6k::family::Family;
 use emma65::assembler;
 use emma65::emulator::SymbolSource;
 
 use crate::CpuState;
 use crate::cpu::{CpuDescriptionState, DebugCpu};
 
-/// Returns an error unless the loaded session's CPU has an assembler. Before a session
-/// loads, assembling stays allowed, as it always has been for a preview.
-fn require_assembler(description_state: &CpuDescriptionState) -> Result<(), String> {
+/// Assembles `source` with `family`'s assembler.
+fn assemble(
+    family: Family,
+    source: &str,
+) -> Result<assembler::AssembledProgram, Vec<assembler::Error>> {
+    match family {
+        Family::Mos6502 => assembler::assemble(source),
+        Family::Mc6809 => emma09::assembler::assemble(source),
+    }
+}
+
+/// The loaded session's CPU family, read from its description so that a preview works
+/// while the CPU runs. Before a session loads, the 6502, as it always has been.
+fn loaded_family(description_state: &CpuDescriptionState) -> Family {
     match description_state.0.lock().unwrap().as_ref() {
-        Some(description) if !description.assembler => Err(format!(
-            "The Assembler panel has no {} assembler yet",
-            description.family
-        )),
-        _ => Ok(()),
+        Some(description) if description.family == "6809" => Family::Mc6809,
+        _ => Family::Mos6502,
     }
 }
 
@@ -65,8 +75,8 @@ fn diagnostics_from_errors(errors: &[assembler::Error]) -> Vec<AssembleDiagnosti
 /// Assembles `source` and reports the resulting segments/diagnostics without
 /// writing anything to memory — used to populate the Assemble confirmation
 /// dialog before the user decides whether to commit the write.
-fn assemble_preview_report(source: &str) -> AssembleReport {
-    match assembler::assemble(source) {
+fn assemble_preview_report(family: Family, source: &str) -> AssembleReport {
+    match assemble(family, source) {
         Ok(program) => {
             let segments = program
                 .segments
@@ -101,7 +111,7 @@ fn assemble_preview_report(source: &str) -> AssembleReport {
 /// On failure, makes zero bus writes, even when a later segment in a
 /// multi-`.org` source would have succeeded.
 fn assemble_and_patch(source: &str, cpu: &mut DebugCpu) -> AssembleReport {
-    let program = match assembler::assemble(source) {
+    let program = match assemble(cpu.family(), source) {
         Ok(program) => program,
         Err(errors) => {
             return AssembleReport {
@@ -149,8 +159,10 @@ pub fn assemble_preview(
     source: String,
     description_state: State<CpuDescriptionState>,
 ) -> Result<AssembleReport, String> {
-    require_assembler(&description_state)?;
-    Ok(assemble_preview_report(&source))
+    Ok(assemble_preview_report(
+        loaded_family(&description_state),
+        &source,
+    ))
 }
 
 /// Assembles `source` and patches the result into the CPU's bus, replacing
@@ -162,7 +174,7 @@ pub fn assemble_preview(
 /// Only callable while the CPU is halted; returns an error if the CPU is
 /// running. A bad assembly source is *not* an `Err` here — it's reported as
 /// `AssembleReport { success: false, .. }`; `Err` is reserved for
-/// infrastructure failure (CPU not ready, or a CPU with no assembler). Emits `"debugger-halted"`,
+/// infrastructure failure (CPU not ready). Emits `"debugger-halted"`,
 /// `"memory-modified"`, and `"symbols-changed"` on return regardless of
 /// `success`, to refresh dependent panels (a no-op refresh on failure is
 /// harmless).
@@ -176,10 +188,8 @@ pub fn assemble_preview(
 pub fn assemble_and_load(
     source: String,
     cpu_state: State<CpuState>,
-    description_state: State<CpuDescriptionState>,
     app: AppHandle,
 ) -> Result<AssembleReport, String> {
-    require_assembler(&description_state)?;
     let (report, pc) = {
         let mut guard = cpu_state.0.lock().unwrap();
         let cpu = guard.as_mut().ok_or("CPU not ready")?;
@@ -229,20 +239,60 @@ mod tests {
         cpu.into()
     }
 
+    fn make_6809() -> DebugCpu {
+        let bus = Bus::config()
+            .ram_with_fill(AddressRange::new(0x0000, 0xFFFF), 0)
+            .unwrap()
+            .build();
+        let cpu = emma09::cpu::CpuBuilder::new()
+            .clock_speed(ClockSpeed::mhz(1.0))
+            .bus(bus)
+            .build()
+            .unwrap();
+        cpu.into()
+    }
+
     #[test]
-    fn a_cpu_with_no_assembler_refuses_to_assemble() {
+    fn the_loaded_family_follows_the_description_and_defaults_to_the_6502() {
         let state = CpuDescriptionState(std::sync::Mutex::new(None));
-        assert!(require_assembler(&state).is_ok());
+        assert_eq!(loaded_family(&state), Family::Mos6502);
         *state.0.lock().unwrap() = Some(crate::cpu::describe_6502(CpuVariant::Wdc65C02));
-        assert!(require_assembler(&state).is_ok());
+        assert_eq!(loaded_family(&state), Family::Mos6502);
         *state.0.lock().unwrap() = Some(crate::cpu::describe_6809());
-        let err = require_assembler(&state).unwrap_err();
-        assert!(err.contains("no 6809 assembler"), "{err}");
+        assert_eq!(loaded_family(&state), Family::Mc6809);
+    }
+
+    #[test]
+    fn a_6809_preview_uses_the_6809_assembler() {
+        let source = "ORG $4000\nstart: LDA #$01\nSTA $10\n";
+        let report = assemble_preview_report(Family::Mc6809, source);
+        assert!(report.success);
+        assert_eq!(
+            report.segments,
+            vec![SegmentSummary {
+                origin: 0x4000,
+                length: 4
+            }]
+        );
+        // The 6502's assembler doesn't know ORG.
+        assert!(!assemble_preview_report(Family::Mos6502, source).success);
+    }
+
+    #[test]
+    fn assemble_and_patch_on_a_6809_writes_6809_code_and_symbols() {
+        let mut cpu = make_6809();
+        let report = assemble_and_patch("ORG $4000\nstart: LDX #$1234\nJMP start\n", &mut cpu);
+        assert!(report.success);
+        let mut buf = [0u8; 6];
+        cpu.bus().peek_range(0x4000, &mut buf).unwrap();
+        assert_eq!(buf, [0x8E, 0x12, 0x34, 0x7E, 0x40, 0x00]);
+        assert_eq!(cpu.bus().symbol_table().address_for("start"), Some(0x4000));
     }
 
     #[test]
     fn assemble_preview_report_good_source_reports_segments_without_a_cpu() {
-        let report = assemble_preview_report(".org $8000\nstart:\nLDA #$01\nSTA $10\n");
+        let report =
+            assemble_preview_report(Family::Mos6502, ".org $8000\nstart:\nLDA #$01\nSTA $10\n");
 
         assert!(report.success);
         assert!(report.diagnostics.is_empty());
@@ -258,7 +308,7 @@ mod tests {
 
     #[test]
     fn assemble_preview_report_bad_source_reports_diagnostics() {
-        let report = assemble_preview_report(".org $8000\nLDA missing\n");
+        let report = assemble_preview_report(Family::Mos6502, ".org $8000\nLDA missing\n");
 
         assert!(!report.success);
         assert!(report.segments.is_empty());

@@ -25,6 +25,65 @@ the 6502, or `6809`. A profile that names no CPU is a 6502 profile. The
 panels follow the profile's CPU: its registers and flags, its stack, its
 interrupt lines in the status bar, and the byte order Memory Variables use.
 
+### Using a 6809 Profile
+
+To try the 6809, choose **New Profile**, give it a name, and pick the
+**CamelForth** template; or set `cpu-variant = "6809"` in an existing
+profile's `emulator.toml` and reload it. Every panel follows the CPU when the
+profile loads:
+
+- **Registers** shows A, B, D, DP, X and Y, then U, S, PC and CC, with CC's
+  flags E F H I N Z V C. D is A and B together.
+- **Stack** follows S, the hardware stack, anywhere in memory.
+- **Disassembly** and **Trace** show Motorola syntax, with room for the
+  6809's longer instructions.
+- The **status bar** adds a FIRQ indicator beside NMI and IRQ.
+- **Memory Variables** and watchpoint word fetches read most significant
+  byte first.
+- The **Assembler** assembles 6809 source.
+
+The 6809 assembler takes Motorola mnemonics and operands, the same syntax
+the Disassembly panel shows, so a line copied from there assembles back to
+the same bytes:
+
+- **Directives:** `ORG`, `FCB`, `FDB`, `FCC` (a quoted string), `RMB`,
+  `NAME EQU expr`, and `SETDP page`, or the dotted forms the 6502 assembler
+  uses (`.org`, `.byte`, `.word`, `.res`, `NAME = expr`). Directive and
+  mnemonic names are case-insensitive. `.word` and `FDB` store the high byte
+  first.
+- **Labels** end with a colon (`loop: LDA ,X+`).
+- **Direct or extended:** an address in the direct page goes in the shorter
+  direct form when the instruction has one. The direct page is page 0 until
+  a `SETDP` says otherwise; `SETDP` tells the assembler what you've loaded
+  into DP, it doesn't load it. `<` forces direct and `>` forces extended.
+- **Indexed:** constant offsets (`5,X`, taking the shortest form that holds
+  the value), accumulator offsets (`B,Y`), auto-increment and decrement
+  (`,X+`, `,--S`), PC-relative (`table,PCR`), each in brackets for
+  indirect, and `[address]`.
+- **Branches:** short and long branches are separate instructions (`BRA`,
+  `LBRA`); a short branch out of range is an error rather than being
+  lengthened.
+- **Register lists and pairs:** `PSHS A,B,X`, `PULU CC,PC`, and
+  `TFR X,Y`, `EXG A,B`.
+
+For example, with a CamelForth profile loaded and the CPU stopped, assemble
+this into free RAM at `$C000`:
+
+```
+        ORG $C000
+start:  LDX #message
+loop:   LDA ,X+
+        BNE loop
+        SWI
+message: FCC "HI"
+        FCB 0
+```
+
+`start`, `loop` and `message` appear in the Symbols panel. Double-click PC
+in the Registers panel and enter `C000`, and the Disassembly panel shows the
+routine as written; Step Into walks through it, with X advancing through `message` and
+A taking each byte.
+
 The dock layout and other UI preferences — theme,
 terminal settings, exit-confirmation — aren't tied to any particular
 profile, so switching profiles never rearranges the window.
@@ -277,8 +336,10 @@ flat black. Display-only, like LED Matrix.
 ### Assembler
 
 A full source editor (line numbers, a lint gutter for assembly errors,
-tab-to-indent, undo/redo) for writing 6502 assembly and loading it straight
-into the emulator's memory. It's meant for quickly assembling small programs
+tab-to-indent, undo/redo) for writing assembly for the profile's CPU and
+loading it straight into the emulator's memory. An empty editor shows a
+short example program in that CPU's syntax; for the 6809's, see
+[Using a 6809 Profile](#using-a-6809-profile). It's meant for quickly assembling small programs
 and patches directly against a running session — sketching out a routine,
 tweaking a few instructions, and reloading them without leaving the
 debugger — rather than replacing a full assembler toolchain or IDE for
@@ -291,9 +352,7 @@ length before anything is actually written to memory — a successful compile
 alone never touches memory. A failed assemble shows errors both as gutter
 markers with hover text and as a plain-text list below the editor. Assemble…
 is available only while the CPU is stopped; the file operations are always
-available. There's no 6809 assembler yet: with a 6809 profile the panel
-says so, and Assemble… stays disabled, but the editor and its file
-operations still work.
+available.
 
 ## Status Bar
 

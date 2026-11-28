@@ -66,7 +66,7 @@ export const DESCRIPTION_6809: CpuDescription = {
   stack: { pointer: "S", page_fixed: false },
   byte_order: "big",
   max_instruction_len: 5,
-  assembler: false,
+  assembler: true,
 };
 
 /** 6502 register values, any of which a test can override. */
