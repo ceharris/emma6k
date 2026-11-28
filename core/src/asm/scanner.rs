@@ -84,6 +84,8 @@ impl<'a> Scanner<'a> {
             b'%' => Ok(Some(self.make_token(TokenType::Percent))),
             b'(' => Ok(Some(self.make_token(TokenType::LeftParen))),
             b')' => Ok(Some(self.make_token(TokenType::RightParen))),
+            b'[' => Ok(Some(self.make_token(TokenType::LeftBracket))),
+            b']' => Ok(Some(self.make_token(TokenType::RightBracket))),
             b',' => Ok(Some(self.make_token(TokenType::Comma))),
             b':' => Ok(Some(self.make_token(TokenType::Colon))),
             b'#' => Ok(Some(self.make_token(TokenType::Hash))),
@@ -425,6 +427,8 @@ mod tests {
         assert_next_token_valid("~", &TokenType::Tilde);
         assert_next_token_valid("(", &TokenType::LeftParen);
         assert_next_token_valid(")", &TokenType::RightParen);
+        assert_next_token_valid("[", &TokenType::LeftBracket);
+        assert_next_token_valid("]", &TokenType::RightBracket);
         assert_next_token_valid("\n", &TokenType::Newline);
         assert_next_token_valid(".org", &TokenType::Directive(String::from("org")));
         assert_next_token_valid(".byte", &TokenType::Directive(String::from("byte")));

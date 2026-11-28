@@ -4,7 +4,9 @@
 //!
 //! The toy's instructions: `NOP` is one byte (`$00`, or whatever `.nopcode`
 //! last set); `JMP expr` is `$11 lo` when `expr` fits a byte and
-//! `$10 hi lo` (big-endian) otherwise, or while `expr` is unresolved.
+//! `$10 hi lo` (big-endian) otherwise, or while `expr` is unresolved. It
+//! writes `ORG`, `DB`, `EQU` and `NOPCODE` without dots, as Motorola-style
+//! assemblers do.
 
 use std::collections::HashMap;
 
@@ -51,6 +53,16 @@ impl Target for Toy {
         parser: &mut Parser<'a>,
     ) -> Option<Result<NopCode<'a>, Error>> {
         (name == "nopcode").then(|| parser.parse_expr().map(NopCode))
+    }
+
+    fn directive_alias(&self, name: &str) -> Option<&'static str> {
+        match name.to_ascii_uppercase().as_str() {
+            "ORG" => Some("org"),
+            "DB" => Some("byte"),
+            "EQU" => Some("equ"),
+            "NOPCODE" => Some("nopcode"),
+            _ => None,
+        }
     }
 
     fn initial_state(&self) -> u8 {
@@ -198,4 +210,35 @@ fn non_convergence_is_reported_when_the_pass_limit_is_too_low() {
             .iter()
             .any(|e| e.message().contains("did not converge"))
     );
+}
+
+#[test]
+fn bare_symbol_aliases_name_directives() {
+    let program = assemble_ok("  ORG $10\nfive EQU 5\n  db five, \"A\"\n  NOPCODE $EA\n  NOP\n");
+    assert_eq!(program.segments[0].origin, 0x10);
+    assert_eq!(program.segments[0].bytes, vec![5, b'A', 0xEA]);
+    assert_eq!(program.symbols.address_for("five"), Some(5));
+}
+
+#[test]
+fn a_label_with_an_aliased_name_is_still_a_label() {
+    let program = assemble_ok(".org 0\norg: NOP\nJMP org\n");
+    assert_eq!(program.symbols.address_for("org"), Some(0));
+}
+
+#[test]
+fn star_is_the_address_of_the_current_statement() {
+    let program = assemble_ok(".org $1000\nNOP\nJMP *\nhere = *\n.word *\n");
+    assert_eq!(
+        program.segments[0].bytes,
+        vec![0x00, 0x10, 0x10, 0x01, 0x10, 0x04]
+    );
+    assert_eq!(program.symbols.address_for("here"), Some(0x1004));
+    assert_eq!(program.symbols.address_for("*"), None);
+}
+
+#[test]
+fn star_before_any_org_is_undefined() {
+    let errors = assemble_err("here = *\n");
+    assert!(errors.iter().any(|e| e.message() == "undefined symbol"));
 }

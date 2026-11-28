@@ -14,6 +14,10 @@
 //!   the [`Target`] defines (the 6502's `.setcpu`)
 //! - an instruction: a symbol token, after which the [`Target`] parses the
 //!   mnemonic and its operand syntax
+//!
+//! A target can also name directives with bare symbols
+//! ([`Target::directive_alias`]): the 6809's `ORG $8000` is `.org $8000`,
+//! and `NAME EQU 5` is `NAME .equ 5`.
 
 use super::Target;
 use super::error::Error;
@@ -91,7 +95,7 @@ fn parse_line<'a, T: Target>(
         return Ok(statements);
     }
 
-    if is_symbol_assign_form(parser) {
+    if is_symbol_assign_form(target, parser) {
         statements.push(parse_symbol_assign(parser)?);
         expect_end_of_line(parser)?;
         return Ok(statements);
@@ -106,8 +110,8 @@ fn parse_line<'a, T: Target>(
     }
 
     match parser.peek() {
-        Some(token) if matches!(token.token_type(), TokenType::Directive(_)) => {
-            statements.push(parse_directive_statement(target, parser)?)
+        _ if let Some(name) = directive_at(target, parser) => {
+            statements.push(parse_directive_statement(target, parser, name)?)
         }
         Some(token) if matches!(token.token_type(), TokenType::Symbol(_)) => {
             let location = token.location;
@@ -121,7 +125,7 @@ fn parse_line<'a, T: Target>(
     Ok(statements)
 }
 
-fn is_symbol_assign_form(parser: &Parser) -> bool {
+fn is_symbol_assign_form<T: Target>(target: &T, parser: &Parser) -> bool {
     if !matches!(
         parser.peek().map(|t| t.token_type()),
         Some(TokenType::Symbol(_))
@@ -131,7 +135,18 @@ fn is_symbol_assign_form(parser: &Parser) -> bool {
     match parser.peek_at(1).map(|t| t.token_type()) {
         Some(TokenType::Equal) => true,
         Some(TokenType::Directive(name)) => name.eq_ignore_ascii_case("equ"),
+        Some(TokenType::Symbol(name)) => target.directive_alias(name) == Some("equ"),
         _ => false,
+    }
+}
+
+/// The directive the current token names: a dotted directive's name, or a
+/// symbol the target aliases to one.
+fn directive_at<T: Target>(target: &T, parser: &Parser) -> Option<String> {
+    match parser.peek()?.token_type() {
+        TokenType::Directive(name) => Some(name.to_ascii_lowercase()),
+        TokenType::Symbol(name) => target.directive_alias(name).map(str::to_string),
+        _ => None,
     }
 }
 
@@ -175,17 +190,15 @@ fn parse_symbol_assign<'a, I, D>(
     Ok((Statement::SymbolAssign(name, expr), location))
 }
 
+/// Parses the directive `name` (lowercase, no dot) that the current token
+/// names, and its operands.
 fn parse_directive_statement<'a, T: Target>(
     target: &T,
     parser: &mut Parser<'a>,
+    name: String,
 ) -> Result<(TargetStatement<'a, T>, Location), Error> {
     let token = parser.advance().unwrap();
     let location = token.location;
-    let name = match token.token_type() {
-        TokenType::Directive(name) => name.clone(),
-        _ => unreachable!("caller guaranteed a Directive token"),
-    };
-    let name = name.to_ascii_lowercase();
     let directive = match name.as_str() {
         "org" => Directive::Org(parser.parse_expr()?),
         "byte" => Directive::Byte(parse_byte_operands(parser)?),

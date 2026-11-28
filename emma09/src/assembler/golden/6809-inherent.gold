@@ -1,0 +1,43 @@
+# 6809 inherent instructions: every one in the opcode table.
+
+@cpu 6809
+
+abx                     => 3a
+asla                    => 48
+aslb                    => 58
+asra                    => 47
+asrb                    => 57
+clra                    => 4f
+clrb                    => 5f
+coma                    => 43
+comb                    => 53
+daa                     => 19
+deca                    => 4a
+decb                    => 5a
+inca                    => 4c
+incb                    => 5c
+lsla                    => 48
+lslb                    => 58
+lsra                    => 44
+lsrb                    => 54
+mul                     => 3d
+nega                    => 40
+negb                    => 50
+nop                     => 12
+rola                    => 49
+rolb                    => 59
+rora                    => 46
+rorb                    => 56
+rti                     => 3b
+rts                     => 39
+sex                     => 1d
+swi                     => 3f
+swi2                    => 10 3f
+swi3                    => 11 3f
+sync                    => 13
+tsta                    => 4d
+tstb                    => 5d
+
+# Inherent instructions are case-insensitive.
+NOP                     => 12
+Swi2                    => 10 3f

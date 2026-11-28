@@ -1,0 +1,257 @@
+# 6809 immediate, direct and extended addressing: every instruction in the
+# opcode table that has these modes. Operand sizes are forced (see README.md).
+# Indexed addressing is tested separately.
+
+@cpu 6809
+@org $1000
+
+# adca
+adca #$12               => 89 12
+adca <$12               => 99 12
+adca >$1234             => b9 12 34
+# adcb
+adcb #$12               => c9 12
+adcb <$12               => d9 12
+adcb >$1234             => f9 12 34
+# adda
+adda #$12               => 8b 12
+adda <$12               => 9b 12
+adda >$1234             => bb 12 34
+# addb
+addb #$12               => cb 12
+addb <$12               => db 12
+addb >$1234             => fb 12 34
+# addd
+addd #$1234             => c3 12 34
+addd <$12               => d3 12
+addd >$1234             => f3 12 34
+# anda
+anda #$12               => 84 12
+anda <$12               => 94 12
+anda >$1234             => b4 12 34
+# andb
+andb #$12               => c4 12
+andb <$12               => d4 12
+andb >$1234             => f4 12 34
+# andcc
+andcc #$12              => 1c 12
+# asl
+asl <$12                => 08 12
+asl >$1234              => 78 12 34
+# asr
+asr <$12                => 07 12
+asr >$1234              => 77 12 34
+# bita
+bita #$12               => 85 12
+bita <$12               => 95 12
+bita >$1234             => b5 12 34
+# bitb
+bitb #$12               => c5 12
+bitb <$12               => d5 12
+bitb >$1234             => f5 12 34
+# clr
+clr <$12                => 0f 12
+clr >$1234              => 7f 12 34
+# cmpa
+cmpa #$12               => 81 12
+cmpa <$12               => 91 12
+cmpa >$1234             => b1 12 34
+# cmpb
+cmpb #$12               => c1 12
+cmpb <$12               => d1 12
+cmpb >$1234             => f1 12 34
+# cmpd
+cmpd #$1234             => 10 83 12 34
+cmpd <$12               => 10 93 12
+cmpd >$1234             => 10 b3 12 34
+# cmps
+cmps #$1234             => 11 8c 12 34
+cmps <$12               => 11 9c 12
+cmps >$1234             => 11 bc 12 34
+# cmpu
+cmpu #$1234             => 11 83 12 34
+cmpu <$12               => 11 93 12
+cmpu >$1234             => 11 b3 12 34
+# cmpx
+cmpx #$1234             => 8c 12 34
+cmpx <$12               => 9c 12
+cmpx >$1234             => bc 12 34
+# cmpy
+cmpy #$1234             => 10 8c 12 34
+cmpy <$12               => 10 9c 12
+cmpy >$1234             => 10 bc 12 34
+# com
+com <$12                => 03 12
+com >$1234              => 73 12 34
+# cwai
+cwai #$12               => 3c 12
+# dec
+dec <$12                => 0a 12
+dec >$1234              => 7a 12 34
+# eora
+eora #$12               => 88 12
+eora <$12               => 98 12
+eora >$1234             => b8 12 34
+# eorb
+eorb #$12               => c8 12
+eorb <$12               => d8 12
+eorb >$1234             => f8 12 34
+# inc
+inc <$12                => 0c 12
+inc >$1234              => 7c 12 34
+# jmp
+jmp <$12                => 0e 12
+jmp >$1234              => 7e 12 34
+# jsr
+jsr <$12                => 9d 12
+jsr >$1234              => bd 12 34
+# lda
+lda #$12                => 86 12
+lda <$12                => 96 12
+lda >$1234              => b6 12 34
+# ldb
+ldb #$12                => c6 12
+ldb <$12                => d6 12
+ldb >$1234              => f6 12 34
+# ldd
+ldd #$1234              => cc 12 34
+ldd <$12                => dc 12
+ldd >$1234              => fc 12 34
+# lds
+lds #$1234              => 10 ce 12 34
+lds <$12                => 10 de 12
+lds >$1234              => 10 fe 12 34
+# ldu
+ldu #$1234              => ce 12 34
+ldu <$12                => de 12
+ldu >$1234              => fe 12 34
+# ldx
+ldx #$1234              => 8e 12 34
+ldx <$12                => 9e 12
+ldx >$1234              => be 12 34
+# ldy
+ldy #$1234              => 10 8e 12 34
+ldy <$12                => 10 9e 12
+ldy >$1234              => 10 be 12 34
+# lsl
+lsl <$12                => 08 12
+lsl >$1234              => 78 12 34
+# lsr
+lsr <$12                => 04 12
+lsr >$1234              => 74 12 34
+# neg
+neg <$12                => 00 12
+neg >$1234              => 70 12 34
+# ora
+ora #$12                => 8a 12
+ora <$12                => 9a 12
+ora >$1234              => ba 12 34
+# orb
+orb #$12                => ca 12
+orb <$12                => da 12
+orb >$1234              => fa 12 34
+# orcc
+orcc #$12               => 1a 12
+# rol
+rol <$12                => 09 12
+rol >$1234              => 79 12 34
+# ror
+ror <$12                => 06 12
+ror >$1234              => 76 12 34
+# sbca
+sbca #$12               => 82 12
+sbca <$12               => 92 12
+sbca >$1234             => b2 12 34
+# sbcb
+sbcb #$12               => c2 12
+sbcb <$12               => d2 12
+sbcb >$1234             => f2 12 34
+# sta
+sta <$12                => 97 12
+sta >$1234              => b7 12 34
+# stb
+stb <$12                => d7 12
+stb >$1234              => f7 12 34
+# std
+std <$12                => dd 12
+std >$1234              => fd 12 34
+# sts
+sts <$12                => 10 df 12
+sts >$1234              => 10 ff 12 34
+# stu
+stu <$12                => df 12
+stu >$1234              => ff 12 34
+# stx
+stx <$12                => 9f 12
+stx >$1234              => bf 12 34
+# sty
+sty <$12                => 10 9f 12
+sty >$1234              => 10 bf 12 34
+# suba
+suba #$12               => 80 12
+suba <$12               => 90 12
+suba >$1234             => b0 12 34
+# subb
+subb #$12               => c0 12
+subb <$12               => d0 12
+subb >$1234             => f0 12 34
+# subd
+subd #$1234             => 83 12 34
+subd <$12               => 93 12
+subd >$1234             => b3 12 34
+# tst
+tst <$12                => 0d 12
+tst >$1234              => 7d 12 34
+
+# Immediate operand values at the edges of their ranges.
+lda #0                  => 86 00
+lda #255                => 86 ff
+lda #-1                 => 86 ff
+lda #-128               => 86 80
+lda #'A'                => 86 41
+ldx #0                  => 8e 00 00
+ldx #$ffff              => 8e ff ff
+ldx #-1                 => 8e ff ff
+ldx #-32768             => 8e 80 00
+lda #$100               => error
+lda #-129               => error
+
+# Immediate addressing on instructions that don't have it.
+sta #$12                => error
+stx #$1234              => error
+jsr #$1234              => error
+clr #$12                => error
+
+# Instructions with only immediate or only indexed addressing.
+andcc <$12              => error
+cwai >$1234             => error
+leax <$12               => error
+leau >$1234             => error
+
+# Forcing direct keeps the low byte of the address.
+lda <$1234              => 96 34
+lda <$ff00              => 96 00
+
+# Expressions and symbols in operands.
+@equ value $40
+@equ addr $1234
+lda #value              => 86 40
+lda #value+1            => 86 41
+ldd #addr*2             => cc 24 68
+lda <value              => 96 40
+lda >addr               => b6 12 34
+lda >addr+$100          => b6 13 34
+lda #*&$ff              => 86 00
+ldx #*                  => 8e 10 00
+
+# The direct page assumed by @setdp selects direct addressing for addresses
+# in that page and extended addressing for others.
+@setdp $20
+lda $2012               => 96 12
+lda $20ff               => 96 ff
+lda $12                 => b6 00 12
+lda $2112               => b6 21 12
+stx $2000               => 9f 00
+@setdp $00
+lda $12                 => 96 12
+lda $0100               => b6 01 00

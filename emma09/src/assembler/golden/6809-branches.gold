@@ -1,0 +1,78 @@
+# 6809 relative branches. The offset is from the end of the instruction.
+
+@cpu 6809
+@org $1000
+
+# Every short branch.
+bcc *+$10               => 24 0e
+bcs *+$10               => 25 0e
+beq *+$10               => 27 0e
+bge *+$10               => 2c 0e
+bgt *+$10               => 2e 0e
+bhi *+$10               => 22 0e
+bhs *+$10               => 24 0e
+ble *+$10               => 2f 0e
+blo *+$10               => 25 0e
+bls *+$10               => 23 0e
+blt *+$10               => 2d 0e
+bmi *+$10               => 2b 0e
+bne *+$10               => 26 0e
+bpl *+$10               => 2a 0e
+bra *+$10               => 20 0e
+brn *+$10               => 21 0e
+bsr *+$10               => 8d 0e
+bvc *+$10               => 28 0e
+bvs *+$10               => 29 0e
+
+# Every long branch.
+lbcc *+$1234            => 10 24 12 30
+lbcs *+$1234            => 10 25 12 30
+lbeq *+$1234            => 10 27 12 30
+lbge *+$1234            => 10 2c 12 30
+lbgt *+$1234            => 10 2e 12 30
+lbhi *+$1234            => 10 22 12 30
+lbhs *+$1234            => 10 24 12 30
+lble *+$1234            => 10 2f 12 30
+lblo *+$1234            => 10 25 12 30
+lbls *+$1234            => 10 23 12 30
+lblt *+$1234            => 10 2d 12 30
+lbmi *+$1234            => 10 2b 12 30
+lbne *+$1234            => 10 26 12 30
+lbpl *+$1234            => 10 2a 12 30
+lbra *+$1234            => 16 12 31
+lbrn *+$1234            => 10 21 12 30
+lbsr *+$1234            => 17 12 31
+lbvc *+$1234            => 10 28 12 30
+lbvs *+$1234            => 10 29 12 30
+
+# The ends of the short range, from a 2-byte instruction.
+bra *+2                 => 20 00
+bra *+129               => 20 7f
+bra *-126               => 20 80
+bra *                   => 20 fe
+bra *+130               => error
+bra *-127               => error
+
+# Long branches, from 3-byte (lbra) and 4-byte (lbeq) instructions.
+lbra *                  => 16 ff fd
+lbra *+3                => 16 00 00
+lbsr *-$1000            => 17 ef fd
+lbeq *                  => 10 27 ff fc
+lbeq *+4                => 10 27 00 00
+lbne *+$7fff            => 10 26 7f fb
+
+# Long branches wrap around the 64K address space.
+lbra $0                 => 16 ef fd
+lbra $ffff              => 16 ef fc
+lbeq $0                 => 10 27 ef fc
+lbsr $f000              => 17 df fd
+
+# Symbols as targets.
+@equ target $1050
+bra target              => 20 4e
+lbra target             => 16 00 4d
+beq target+1            => 27 4f
+
+@org $ff80
+bra $ff80               => 20 fe
+lbra $0010              => 16 00 8d

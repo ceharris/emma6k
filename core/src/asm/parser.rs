@@ -3,6 +3,10 @@ use super::expr::{BinaryOperatorType, Expr, UnaryOperatorType};
 use super::scanner::Scanner;
 use super::token::{Token, TokenType};
 
+/// The symbol name `*` (the current address) parses to. No symbol token can
+/// have this name, so it never clashes with a label.
+pub const CURRENT_ADDRESS: &str = "*";
+
 /// A recursive-descent parser that turns a token stream into an [`Expr`] tree.
 ///
 /// Unlike `watch::parser::Parser`, this parser does not resolve symbols at parse
@@ -183,6 +187,12 @@ impl<'a> Parser<'a> {
                     Ok(Expr::number(&token, *n))
                 }
                 TokenType::LeftParen => self.parse_grouping(),
+                // `*` where an operand belongs is the current address; the
+                // driver defines it as a symbol before each statement.
+                TokenType::Star => {
+                    self.advance();
+                    Ok(Expr::symbol(&token, CURRENT_ADDRESS.to_string()))
+                }
                 _ => Err(Error::from(
                     token.location.line,
                     token.location.column,
@@ -380,6 +390,31 @@ mod tests {
         assert_eq!(expr.expr_type(), &ExprType::Number(42));
         assert!(!parser.is_at_end());
         assert_eq!(parser.peek().unwrap().token_type(), &TokenType::Comma);
+    }
+
+    #[test]
+    fn parse_star_as_an_operand_is_the_current_address() {
+        let expr = parse("*+2").unwrap();
+        match expr.expr_type() {
+            ExprType::Binary(BinaryOperatorType::Add, left, _) => {
+                assert_eq!(
+                    left.expr_type(),
+                    &ExprType::Symbol(CURRENT_ADDRESS.to_string())
+                );
+            }
+            _ => panic!("expected Add, got {:?}", expr),
+        }
+        // Between operands, `*` still multiplies.
+        let expr = parse("2**").unwrap();
+        match expr.expr_type() {
+            ExprType::Binary(BinaryOperatorType::Multiply, _, right) => {
+                assert_eq!(
+                    right.expr_type(),
+                    &ExprType::Symbol(CURRENT_ADDRESS.to_string())
+                );
+            }
+            _ => panic!("expected Multiply, got {:?}", expr),
+        }
     }
 
     #[test]
