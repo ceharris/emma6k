@@ -174,6 +174,17 @@ fn apply_interrupt_command<P: Processor>(cpu: &mut P, cmd: InterruptCommand) {
     }
 }
 
+/// True once a stop has been sent on `stop_rx`. The step loops call this before every
+/// instruction, so it first asks whether anything has been sent at all: `has_changed`
+/// loads the channel's version atomically, while `borrow` takes the channel's lock,
+/// which cost the 6809 about 4% of its free-running speed when taken every
+/// instruction. A closed channel (`Err`) falls through to `borrow`, which still
+/// returns the last value sent.
+#[inline(always)]
+fn stop_requested(stop_rx: &watch::Receiver<bool>) -> bool {
+    !matches!(stop_rx.has_changed(), Ok(false)) && *stop_rx.borrow()
+}
+
 /// Drains and applies all commands currently queued on `cmd_rx`, without blocking.
 fn drain_interrupt_commands<P: Processor>(
     cpu: &mut P,
@@ -465,7 +476,7 @@ pub fn step_over_subroutine<P: Processor>(
     // instructions, and the trace stream only needs to be flushed once, when this
     // function itself returns.
     let result = loop {
-        if *stop_rx.borrow() {
+        if stop_requested(stop_rx) {
             if !already_set {
                 cpu.remove_breakpoint(target);
             }
@@ -563,7 +574,7 @@ pub fn step_return<P: Processor>(
     // instructions, and the trace stream only needs to be flushed once, when this
     // function itself returns.
     loop {
-        if *stop_rx.borrow() {
+        if stop_requested(stop_rx) {
             cpu.flush_trace();
             return None;
         }
@@ -724,7 +735,7 @@ fn run_loop<P: Processor>(
         drain_interrupt_commands(&mut cpu, &mut cmd_rx);
         let mut parked = false;
         for _ in 0..BATCH_SIZE {
-            if *stop_rx.borrow() {
+            if stop_requested(&stop_rx) {
                 break 'outer None;
             }
             let res = if first {
@@ -820,5 +831,29 @@ mod tests {
     fn non_unlimited_is_not_unlimited() {
         assert!(!ClockSpeed::mhz(1.0).is_unlimited());
         assert!(!ClockSpeed::hz(1).is_unlimited());
+    }
+
+    #[test]
+    fn a_stop_is_requested_once_sent_and_stays_requested() {
+        let (stopper, stop_rx, _cmd_rx) = RunStopper::channel();
+        assert!(!stop_requested(&stop_rx));
+        stopper.stop();
+        assert!(stop_requested(&stop_rx));
+        // Checking doesn't mark the stop seen.
+        assert!(stop_requested(&stop_rx));
+        // A receiver cloned after the stop still sees it.
+        assert!(stop_requested(&stop_rx.clone()));
+    }
+
+    #[test]
+    fn a_closed_channel_reports_its_last_value() {
+        let (stopper, stop_rx, _cmd_rx) = RunStopper::channel();
+        drop(stopper);
+        assert!(!stop_requested(&stop_rx));
+
+        let (stopper, stop_rx, _cmd_rx) = RunStopper::channel();
+        stopper.stop();
+        drop(stopper);
+        assert!(stop_requested(&stop_rx));
     }
 }

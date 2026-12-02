@@ -342,39 +342,8 @@ impl Cpu {
             }
             Some(CpuRequest::Exit(status)) => return self.stop_for_exit(status),
         }
-        // NMI takes priority over IRQ.
-        if self.machine.interrupts_mut().take_nmi() {
-            let interrupt_result = self.service_interrupt(NMI_VECTOR, false);
-            return self.map_interrupt_result(interrupt_result);
-        }
-        if self.machine.irq_recognized() && !self.regs.p.contains(StatusRegister::I) {
-            let interrupt_result = self.service_interrupt(IRQ_VECTOR, false);
-            self.machine.interrupts_mut().consume_irq_pulses();
-            return self.map_interrupt_result(interrupt_result);
-        }
-
-        let opcode = match self.bus_read(pc) {
-            Ok(b) => b,
-            Err(e) => return StepResult::Error(e),
-        };
-
-        let decoded = self.table[opcode as usize];
-
-        if !decoded.is_valid {
-            match self.invalid_opcode_policy {
-                InvalidOpcodePolicy::Nop => {
-                    self.regs.pc = self.regs.pc.wrapping_add(decoded.byte_len as u16);
-                    self.machine.finish_cycle(decoded.base_cycles);
-                    self.emit_cycles_trace(decoded.base_cycles);
-                    return StepResult::Executed(decoded);
-                }
-                InvalidOpcodePolicy::Error => {
-                    return StepResult::Error(ExecError::InvalidOpcode { addr: pc, opcode });
-                }
-            }
-        }
-
-        match self.execute(decoded) {
+        // One `finish_cycle` call for every path keeps it inlined here.
+        match self.service_or_execute(pc) {
             Ok((result, cycles)) => {
                 self.machine.finish_cycle(cycles);
                 self.emit_cycles_trace(cycles);
@@ -382,6 +351,39 @@ impl Cpu {
             }
             Err(e) => StepResult::Error(e),
         }
+    }
+
+    /// Services a pending NMI or recognized IRQ, or else fetches, decodes and
+    /// executes the instruction at `pc`. Returns the step result and the cycles
+    /// it took, for [`step`](Self::step) to finish with its single
+    /// `finish_cycle` call.
+    #[inline]
+    fn service_or_execute(&mut self, pc: u16) -> Result<(StepResult, u8), ExecError> {
+        // NMI takes priority over IRQ.
+        if self.machine.interrupts_mut().take_nmi() {
+            let cycles = self.service_interrupt(NMI_VECTOR, false)?;
+            return Ok((StepResult::Executed(self.table[0x00]), cycles));
+        }
+        if self.machine.irq_recognized() && !self.regs.p.contains(StatusRegister::I) {
+            let interrupt_result = self.service_interrupt(IRQ_VECTOR, false);
+            self.machine.interrupts_mut().consume_irq_pulses();
+            return Ok((StepResult::Executed(self.table[0x00]), interrupt_result?));
+        }
+
+        let opcode = self.bus_read(pc)?;
+        let decoded = self.table[opcode as usize];
+
+        if !decoded.is_valid {
+            return match self.invalid_opcode_policy {
+                InvalidOpcodePolicy::Nop => {
+                    self.regs.pc = self.regs.pc.wrapping_add(decoded.byte_len as u16);
+                    Ok((StepResult::Executed(decoded), decoded.base_cycles))
+                }
+                InvalidOpcodePolicy::Error => Err(ExecError::InvalidOpcode { addr: pc, opcode }),
+            };
+        }
+
+        self.execute(decoded)
     }
 
     // --- private execution core ---
@@ -1018,18 +1020,6 @@ impl Cpu {
     }
 
     // --- interrupt helpers ---
-
-    /// Map the result from interrupt execution to the appropriate step result
-    fn map_interrupt_result(&mut self, interrupt_result: Result<u8, ExecError>) -> StepResult {
-        match interrupt_result {
-            Ok(cycles) => {
-                self.machine.finish_cycle(cycles);
-                self.emit_cycles_trace(cycles);
-                StepResult::Executed(self.table[0x00])
-            }
-            Err(e) => StepResult::Error(e),
-        }
-    }
 
     /// Pushes PC and P, resolves `vector_addr` through the installed
     /// [`VectorResolver`] and reads the two vector bytes from the resolved

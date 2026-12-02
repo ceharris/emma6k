@@ -151,6 +151,7 @@ impl Bus {
     }
 
     /// Reads one byte from `addr`, triggering device side effects if an IO device is mapped there.
+    #[inline]
     pub fn read(&mut self, addr: u16) -> Result<u8, BusError> {
         match self.find_region_mut(addr) {
             Some(RegionMatch::Ram { data, offset }) => Ok(data[offset]),
@@ -332,6 +333,7 @@ impl Bus {
         }
     }
 
+    #[inline]
     fn find_region_mut(&mut self, addr: u16) -> Option<RegionMatch<'_>> {
         let idx = self.find_region_index(addr)?;
         let Bus {
