@@ -141,7 +141,7 @@ fn ca69_golden_tables_assemble_to_their_bytes() {
 }
 
 /// PCR postbytes ignore their register bits (`$60`), which the assembler
-/// writes as 0, as `lwasm_check.py` allows.
+/// writes as 0, as `ca69_check.py` allows.
 fn pcr_register_bits_only(listing: &str, got: &[u8], want: &[u8]) -> bool {
     if !listing.contains(",PCR") || got.len() != want.len() {
         return false;

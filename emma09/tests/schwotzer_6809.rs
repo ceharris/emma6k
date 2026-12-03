@@ -4,7 +4,7 @@
 //! The suite checks every addressing mode, including all the indexed and
 //! indirect forms, and the arithmetic, logic, shift, load/store, LEA, TFR and
 //! EXG instructions with their condition codes. It reports through FLEX
-//! monitor entry points, which `tests/roms/flex_shim.asm` implements on one
+//! monitor entry points, which `tests/roms/flex_shim.s` implements on one
 //! output register, and ends by jumping to FLEX's warm start. It prints
 //! `Failed Test: <mnemonic>` for each failure and `All Tests succeded` (sic)
 //! if there were none.
@@ -20,7 +20,7 @@ const SUITE_START: u16 = 0x8100;
 const SHIM_START: u16 = 0xCD00;
 /// FLEX's warm start, where the suite jumps when it's done.
 const WARMS: u16 = 0xCD03;
-/// The shim's output register (`OUTPUT` in `flex_shim.asm`).
+/// The shim's output register (`OUTPUT` in `flex_shim.s`).
 const OUTPUT: u16 = 0xC000;
 /// The suite never sets S, so the harness does, clear of its scratch area
 /// (`$7F80–$807F`) and its code.
