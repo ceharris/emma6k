@@ -1,17 +1,3 @@
-* -----------------------------------------------------------------------
-* emma6k's copy of W. Schwotzer's MC6809 CPU test suite.
-*
-* Upstream: https://github.com/aladur/flexemu, src/tools/cputest.txt,
-* commit ef85d17de525711cc290e6946f9a423d7cb400a4 (2016-06-12).
-* License: GPL-2.0 (flexemu's license; see COPYING next to this file).
-* Test-only: never shipped in an emma6k package. See README.md.
-*
-* emma6k's edits, so that lwasm (lwtools 4.24) assembles it:
-* - This comment block.
-* - Each "FCC 'text',EOT" (FLEX's string-plus-terminator form) is split
-*   into "FCC 'text'" and "FCB EOT". The bytes are the same.
-* Nothing else is changed. build.sh rebuilds cputest.bin.
-* -----------------------------------------------------------------------
 *
 *  MC6809 CPU Emulation Validation
 *
@@ -137,8 +123,7 @@ TBMUL  FDB   $0000,$0000
        FCB   $00
        FDB   $0101,$0001
        FCB   $00
-LMUL   FCC   'MUL'
-   FCB   EOT
+LMUL   FCC   'MUL',EOT
 
 **************************************************
 * Test SEX
@@ -174,8 +159,7 @@ TBSEX  FCB   $00
        FCB   $FF
        FDB   $FFFF
        FCB   $08
-LSEX   FCC   'SEX'
-   FCB   EOT
+LSEX   FCC   'SEX',EOT
 
 **************************************************
 * Test TST
@@ -200,8 +184,7 @@ TBTST  FCB   $00,$04
        FCB   $81,$08
        FCB   $C0,$08
        FCB   $40,$00
-LTST   FCC   'TST'
-   FCB   EOT
+LTST   FCC   'TST',EOT
 
 **************************************************
 * Test LD
@@ -216,8 +199,7 @@ TLD1   LDA   ,X+
        CMPX  #LTST
        LBNE  TLD1
        RTS
-LLD    FCC   'LD'
-    FCB   EOT
+LLD    FCC   'LD',EOT
 
 **************************************************
 * Test ST
@@ -233,8 +215,7 @@ TST1   LDA   ,X+
        CMPX  #LTST
        LBNE  TST1
        RTS
-LST    FCC   'ST'
-    FCB   EOT
+LST    FCC   'ST',EOT
 
 **************************************************
 * Test LDD
@@ -265,8 +246,7 @@ TBLDD  FDB   $0000
        FCB   $08
        FDB   $4000
        FCB   $00
-LLDD   FCC   'LDD'
-   FCB   EOT
+LLDD   FCC   'LDD',EOT
 
 **************************************************
 * Test STD
@@ -282,8 +262,7 @@ TSTD1  LDD   ,X++
        CMPX  #LLDD
        LBNE  TSTD1
        RTS
-LSTD   FCC   'STD'
-   FCB   EOT
+LSTD   FCC   'STD',EOT
 
 **************************************************
 * Test LEA
@@ -312,8 +291,7 @@ TBLEA  FDB   $0000
        FCB   $00
        FDB   $8001
        FCB   $00
-LLEA   FCC   'LEA'
-   FCB   EOT
+LLEA   FCC   'LEA',EOT
 
 **************************************************
 * Test BIT
@@ -340,8 +318,7 @@ TBBIT  FCB   $00,$00,$04
        FCB   $FF,$7F,$00
        FCB   $FF,$01,$00
        FCB   $F0,$0F,$04
-LBIT   FCC   'BIT'
-   FCB   EOT
+LBIT   FCC   'BIT',EOT
 
 **************************************************
 * Test DAA
@@ -433,8 +410,7 @@ TBDAA
        FCB   $BF,$FF,$21,$25,$01
        FCB   $F0,$FF,$21,$56,$01
        FCB   $FF,$FF,$21,$65,$01
-LDAA   FCC   'DAA'
-   FCB   EOT
+LDAA   FCC   'DAA',EOT
 
 **************************************************
 * Test NEG
@@ -461,8 +437,7 @@ TBNEG  FCB   $00,$00,$04
        FCB   $81,$7F,$01
        FCB   $C0,$40,$01
        FCB   $40,$C0,$09
-LNEG   FCC   'NEG'
-   FCB   EOT
+LNEG   FCC   'NEG',EOT
 
 **************************************************
 * Test COM
@@ -492,8 +467,7 @@ TBCOM  FCB   $00,$FF,$09
        FCB   $FE,$01,$01
        FCB   $80,$7F,$01
        FCB   $7F,$80,$09
-LCOM   FCC   'COM'
-   FCB   EOT
+LCOM   FCC   'COM',EOT
 
 **************************************************
 * Test LSR
@@ -532,8 +506,7 @@ TBLSR  FCB   $00,$00,$04
        FCB   $F8,$7C,$00
        FCB   $FC,$7E,$00
        FCB   $FE,$7F,$00
-LLSR   FCC   'LSR'
-   FCB   EOT
+LLSR   FCC   'LSR',EOT
 
 **************************************************
 * Test LSL
@@ -572,8 +545,7 @@ TBLSL  FCB   $00,$00,$04
        FCB   $F8,$F0,$01
        FCB   $FC,$F8,$01
        FCB   $FE,$FC,$01
-LLSL   FCC   'LSL'
-   FCB   EOT
+LLSL   FCC   'LSL',EOT
 
 **************************************************
 * Test ASR
@@ -612,8 +584,7 @@ TBASR  FCB   $00,$00,$04
        FCB   $F8,$FC,$08
        FCB   $FC,$FE,$08
        FCB   $FE,$FF,$08
-LASR   FCC   'ASR'
-   FCB   EOT
+LASR   FCC   'ASR',EOT
 
 **************************************************
 * Test ROR
@@ -652,8 +623,7 @@ TBROR  FCB   $00,$FE,$00,$00,$04
        FCB   $80,$FF,$01,$C0,$08
        FCB   $FE,$FF,$01,$FF,$08
        FCB   $FF,$FF,$01,$FF,$09
-LROR   FCC   'ROR'
-   FCB   EOT
+LROR   FCC   'ROR',EOT
 
 **************************************************
 * Test ROL
@@ -692,8 +662,7 @@ TBROL  FCB   $00,$FE,$00,$00,$04
        FCB   $80,$FF,$01,$01,$01
        FCB   $FE,$FF,$01,$FD,$09
        FCB   $FF,$FF,$01,$FF,$09
-LROL   FCC   'ROL'
-   FCB   EOT
+LROL   FCC   'ROL',EOT
 
 **************************************************
 * Test DEC
@@ -719,8 +688,7 @@ TBDEC  FCB   $01,$00,$04
        FCB   $7F,$7E,$00
        FCB   $10,$0F,$00
        FCB   $0F,$0E,$00
-LDEC   FCC   'DEC'
-   FCB   EOT
+LDEC   FCC   'DEC',EOT
 
 **************************************************
 * Test INC
@@ -746,8 +714,7 @@ TBINC  FCB   $00,$01,$00
        FCB   $80,$81,$08
        FCB   $0F,$10,$00
        FCB   $10,$11,$00
-LINC   FCC   'INC'
-   FCB   EOT
+LINC   FCC   'INC',EOT
 
 **************************************************
 * Test CLR
@@ -773,8 +740,7 @@ TBCLR  FCB   $01,$00,$04
        FCB   $7F,$00,$04
        FCB   $10,$00,$04
        FCB   $0F,$00,$04
-LCLR   FCC   'CLR'
-   FCB   EOT
+LCLR   FCC   'CLR',EOT
 
 **************************************************
 * Test ADDD
@@ -822,8 +788,7 @@ TBADDD FDB   $0000,$0000,$0000
        FCB   $09
        FDB   $8001,$8000,$0001
        FCB   $03
-LADDD  FCC   'ADDD'
-  FCB   EOT
+LADDD  FCC   'ADDD',EOT
 
 **************************************************
 * Test ADD
@@ -857,8 +822,7 @@ TBADD  FCB   $00,$00,$00,$04
        FCB   $40,$C1,$01,$01
        FCB   $FF,$FF,$FE,$29
        FCB   $81,$80,$01,$03
-LADD   FCC   'ADD'
-   FCB   EOT
+LADD   FCC   'ADD',EOT
 
 **************************************************
 * Test ADC
@@ -911,8 +875,7 @@ TBADC  FCB   $00,$FE,$00,$00,$00,$04
        FCB   $40,$FF,$01,$C1,$02,$01
        FCB   $FF,$FF,$01,$FF,$FF,$29
        FCB   $81,$FF,$01,$80,$02,$03
-LADC   FCC   'ADC'
-   FCB   EOT
+LADC   FCC   'ADC',EOT
 
 **************************************************
 * Test CMP
@@ -930,8 +893,7 @@ TCMP1  LDB   ,X+
        BNE   TCMP1
        RTS
 
-LCMP   FCC   'CMP'
-   FCB   EOT
+LCMP   FCC   'CMP',EOT
 
 **************************************************
 * Test SUB
@@ -976,8 +938,7 @@ TBSUB  FCB   $00,$00,$00,$04
        FCB   $FF,$FF,$00,$04
        FCB   $FF,$FE,$01,$00
        FCB   $FF,$00,$FF,$08
-LSUB   FCC   'SUB'
-   FCB   EOT
+LSUB   FCC   'SUB',EOT
 
 **************************************************
 * Test SBC
@@ -1052,8 +1013,7 @@ TBSBC  FCB   $00,$FE,$00,$00,$00,$04
        FCB   $FF,$FF,$01,$FF,$FF,$09
        FCB   $FF,$FF,$01,$FE,$00,$04
        FCB   $FF,$FF,$01,$00,$FE,$08
-LSBC   FCC   'SBC'
-   FCB   EOT
+LSBC   FCC   'SBC',EOT
 
 **************************************************
 * Test SUBD
@@ -1125,8 +1085,7 @@ TBSUBD FDB   $0000,$0000,$0000
        FCB   $00
        FDB   $FFFF,$0000,$FFFF
        FCB   $08
-LSUBD  FCC   'SUBD'
-  FCB   EOT
+LSUBD  FCC   'SUBD',EOT
 
 **************************************************
 * Test CMPD
@@ -1145,8 +1104,7 @@ TCMPD1 LDD   ,X++
        BNE   TCMPD1
        RTS
 
-LCMPD  FCC   'CMPD'
-  FCB   EOT
+LCMPD  FCC   'CMPD',EOT
 
 **************************************************
 * Test TFR
@@ -1230,8 +1188,7 @@ TBTFR  FDB   TBTFR1
        FDB   TBTFR6
        FDB   TBTFR7
        FDB   TBTFR8
-LTFR   FCC   'TFR'
-   FCB   EOT
+LTFR   FCC   'TFR',EOT
 
 **************************************************
 * Test EXG
@@ -1342,8 +1299,7 @@ TBEXG  FDB   TBEXG1
        FDB   TBEXG6
        FDB   TBEXG7
        FDB   TBEXG8
-LEXG   FCC   'EXG'
-   FCB   EOT
+LEXG   FCC   'EXG',EOT
 
 
 **************************************************
@@ -1763,48 +1719,27 @@ TADIC  LDU   #LADIC
        LBNE  OUTERR
        RTS
 
-LAD1   FCC   'LDA n8,X'
-   FCB   EOT
-LAD2   FCC   'LDA ,X+'
-   FCB   EOT
-LAD3   FCC   'LDD ,X++'
-   FCB   EOT
-LAD4   FCC   'LDA ,-X'
-   FCB   EOT
-LAD5   FCC   'LDD ,--X'
-   FCB   EOT
-LAD6   FCC   'LDA A,X'
-   FCB   EOT
-LAD7   FCC   'LDA B,Y'
-   FCB   EOT
-LAD8   FCC   'LDD D,X'
-   FCB   EOT
-LAD9   FCC   'LDD n16,X'
-   FCB   EOT
-LADA   FCC   'LDA n8,PC'
-   FCB   EOT
-LADB   FCC   'LDD n16,PC'
-   FCB   EOT
-LADI1  FCC   'LEAX [n8,X]'
-  FCB   EOT
-LADI3  FCC   'LEAX [,X++]'
-  FCB   EOT
-LADI5  FCC   'LEAX [,--X]'
-  FCB   EOT
-LADI6  FCC   'LEAX [A,X]'
-  FCB   EOT
-LADI7  FCC   'LEAX [B,Y]'
-  FCB   EOT
-LADI8  FCC   'LEAX [D,X]'
-  FCB   EOT
-LADI9  FCC   'LEAX [n16,X]'
-  FCB   EOT
-LADIA  FCC   'LEAX [n8,PCR]'
-  FCB   EOT
-LADIB  FCC   'LEAX [n16,PCR]'
-  FCB   EOT
-LADIC  FCC   'LEAX [addr]'
-  FCB   EOT
+LAD1   FCC   'LDA n8,X',EOT
+LAD2   FCC   'LDA ,X+',EOT
+LAD3   FCC   'LDD ,X++',EOT
+LAD4   FCC   'LDA ,-X',EOT
+LAD5   FCC   'LDD ,--X',EOT
+LAD6   FCC   'LDA A,X',EOT
+LAD7   FCC   'LDA B,Y',EOT
+LAD8   FCC   'LDD D,X',EOT
+LAD9   FCC   'LDD n16,X',EOT
+LADA   FCC   'LDA n8,PC',EOT
+LADB   FCC   'LDD n16,PC',EOT
+LADI1  FCC   'LEAX [n8,X]',EOT
+LADI3  FCC   'LEAX [,X++]',EOT
+LADI5  FCC   'LEAX [,--X]',EOT
+LADI6  FCC   'LEAX [A,X]',EOT
+LADI7  FCC   'LEAX [B,Y]',EOT
+LADI8  FCC   'LEAX [D,X]',EOT
+LADI9  FCC   'LEAX [n16,X]',EOT
+LADIA  FCC   'LEAX [n8,PCR]',EOT
+LADIB  FCC   'LEAX [n16,PCR]',EOT
+LADIC  FCC   'LEAX [addr]',EOT
 
 **************************************************
 * Print error message for a failed Test
@@ -1836,10 +1771,8 @@ OUTS9  RTS
 REG162 FDB   0
 ERRFLG FCB   0
 
-ERRM1  FCC   'Failed Test: '
-  FCB   EOT
-SUCCES FCC   'All Tests succeded'
- FCB   EOT
+ERRM1  FCC   'Failed Test: ',EOT
+SUCCES FCC   'All Tests succeded',EOT
 
        IF    *>$BFFF
        ERR   PROGRAM TOO LONG

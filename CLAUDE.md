@@ -47,7 +47,7 @@ cargo test                # run the default members' tests: emma65's (library, t
 cargo test -p emma6k-core # run the core crate's tests
 cargo test -p emma09      # run the 6809 crate's tests (unit tests, exec tests, Schwotzer's CPU test suite)
 EMMA09_BLESS=1 cargo test -p emma09 every_opcode  # rewrite the 6809 disassembler's golden table,
-                          # then check it: python3 emma09/src/disassembler/lwasm_check.py (needs lwasm)
+                          # then check it: python3 emma09/src/disassembler/ca69_check.py (needs ca69)
 cargo test --workspace    # every crate's tests: emma65, emma6k-core, emma09, emma6k, debugger, display, led-matrix, lcd-display
 cargo test <name>         # run a single test by name (partial match)
 cargo clippy              # lint (covers every workspace member, including emma6k-core)
@@ -214,7 +214,7 @@ emma09/                     — crate emma09, the Motorola 6809
                                lwasm-made encoding tables, copied) and every_form.txt round trips
   src/disassembler/         — Disassembler (Motorola syntax), instruction_len, and trace/ (the
                                TraceRowAssembler; interrupt rows have no line, see vector());
-                               every_form.txt is the golden every-opcode table, lwasm_check.py its
+                               every_form.txt is the golden every-opcode table, ca69_check.py its
                                round-trip check
   src/config.rs             — Config (cpu-variant "6809"), CpuVariantSpec, INTERRUPT_LINES (IRQ,
                                FIRQ, NMI), device_registry(), Config::build → EmulatorSession

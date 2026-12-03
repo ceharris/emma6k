@@ -6,7 +6,7 @@ use emma6k_core::bus::{AddressRange, BusConfig};
 const ORG: u16 = 0x1000;
 
 /// The golden table: one line per instruction, `bytes | listing`. Every
-/// valid line assembles back to its bytes with lwasm (see `lwasm_check.py`).
+/// valid line assembles back to its bytes with ca69 (see `ca69_check.py`).
 const EVERY_FORM: &str = include_str!("every_form.txt");
 
 /// Operand bytes that exercise `mode`, for the every-opcode sweep.
@@ -147,7 +147,7 @@ fn table() -> String {
 
 /// Compares against `every_form.txt`. Run with `EMMA09_BLESS=1` to rewrite
 /// it after an intended change, then check the result with
-/// `lwasm_check.py`.
+/// `ca69_check.py`.
 #[test]
 fn every_opcode_and_addressing_form_matches_the_table() {
     let actual = table();
