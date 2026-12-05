@@ -90,6 +90,36 @@
 //! - _u_ and _v_ are the states of control pins `Cp1` and `Cp2` (respectively); `0` or `1`
 //! - _y_ and _z_ are mask bits that identify whether controls pins `Cp1` and `Cp2` (respectively)
 //!   are affected by a reset or set operation; `0` or `1`
+//!
+//! ## Exclusive Protocol
+//!
+//! The exclusive protocol is the binary protocol for a single peripheral, connected over a
+//! `pipe:` transport, with a session and a byte-level shift register exchange. It uses the
+//! binary messages above unchanged, plus these, in the two type nibbles the binary protocol
+//! leaves free:
+//!
+//! | Message Type             | Direction    | Format                | Reply                    |
+//! |--------------------------|--------------|-----------------------|--------------------------|
+//! | Hello                    | peer → VIA   | `11110001`            | the VIA's state          |
+//! | Goodbye                  | peer → VIA   | `11110000`            | none                     |
+//! | Shift Out                | VIA → peer   | `11100000` `bbbbbbbb` | exactly one Shift Reply  |
+//! | Shift In                 | VIA → peer   | `11100001`            | exactly one Shift Reply  |
+//! | Shift Out (free-running) | VIA → peer   | `11100010` `bbbbbbbb` | none                     |
+//! | Shift Reply (driven)     | peer → VIA   | `11101000` `bbbbbbbb` | —                        |
+//! | Shift Reply (not driven) | peer → VIA   | `11101001`            | —                        |
+//!
+//! - **Hello** starts a session (or restarts one); the VIA answers with its port and control
+//!   state, and sends nothing to the peer before the first Hello.
+//! - **Goodbye** ends the session.
+//! - **Shift Out** carries the byte the VIA shifts out; **Shift In** asks the peer for a byte.
+//!   The peer answers each with one **Shift Reply**: driven, with the byte it put on the data
+//!   line, or not driven.
+//! - **Shift Out (free-running)** carries one rotation of the shift register's free-running
+//!   mode, and takes no reply.
+//!
+//! The exclusive decoder decodes only the peer → VIA messages; like the binary decoder, it
+//! ignores type bytes it doesn't know, including VIA → peer messages arriving from the peer.
+//! The binary decoder ignores all of the messages in this table.
 
 use super::{ProtocolMessageDecoder, ProtocolMessageEncoder, ProtocolMessageEncoding};
 
@@ -103,6 +133,15 @@ const VIA_TYPE_RESET_PORT: u8 = 0b10100000;
 const VIA_TYPE_SET_PORT: u8 = 0b10110000;
 const VIA_TYPE_RESET_CTRL: u8 = 0b11000000;
 const VIA_TYPE_SET_CTRL: u8 = 0b11010000;
+const VIA_TYPE_SHIFT: u8 = 0b11100000;
+const VIA_TYPE_SESSION: u8 = 0b11110000;
+const VIA_SHIFT_OUT: u8 = VIA_TYPE_SHIFT;
+const VIA_SHIFT_IN: u8 = VIA_TYPE_SHIFT | 0b0001;
+const VIA_SHIFT_OUT_FREE: u8 = VIA_TYPE_SHIFT | 0b0010;
+const VIA_SHIFT_REPLY_DRIVEN: u8 = VIA_TYPE_SHIFT | 0b1000;
+const VIA_SHIFT_REPLY_NOT_DRIVEN: u8 = VIA_TYPE_SHIFT | 0b1001;
+const VIA_GOODBYE: u8 = VIA_TYPE_SESSION;
+const VIA_HELLO: u8 = VIA_TYPE_SESSION | 0b0001;
 
 /// A decoded VIA protocol message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -163,6 +202,28 @@ pub enum ViaProtocolMessage {
         /// True to set control pin 2
         set_c2: bool,
     },
+    /// Starts (or restarts) an exclusive peer's session; sent by the peer.
+    Hello,
+    /// Ends an exclusive peer's session; sent by the peer.
+    Goodbye,
+    /// Shifts a byte out to an exclusive peer, which answers with one [`ShiftReply`](Self::ShiftReply).
+    ShiftOut {
+        /// The byte shifted out
+        data: u8,
+    },
+    /// Asks an exclusive peer for a byte to shift in; the peer answers with one
+    /// [`ShiftReply`](Self::ShiftReply).
+    ShiftIn,
+    /// Shifts a byte out to an exclusive peer in free-running mode; takes no reply.
+    ShiftOutFree {
+        /// The byte shifted out
+        data: u8,
+    },
+    /// An exclusive peer's answer to a [`ShiftOut`](Self::ShiftOut) or [`ShiftIn`](Self::ShiftIn).
+    ShiftReply {
+        /// The byte the peer drove onto the data line, or `None` if it drove nothing.
+        data: Option<u8>,
+    },
 }
 
 /// Creates a new encoder for protocol format `encoding`.
@@ -183,6 +244,16 @@ pub fn new_decoder(
         ProtocolMessageEncoding::Ascii => Box::new(ViaAsciiProtocolDecoder::new()),
         ProtocolMessageEncoding::Binary => Box::new(ViaBinaryProtocolDecoder::new()),
     }
+}
+
+/// Creates a new encoder for the exclusive protocol.
+pub fn new_exclusive_encoder() -> Box<dyn ProtocolMessageEncoder<ViaProtocolMessage>> {
+    Box::new(ViaBinaryProtocolEncoder::new())
+}
+
+/// Creates a new decoder for the exclusive protocol.
+pub fn new_exclusive_decoder() -> Box<dyn ProtocolMessageDecoder<ViaProtocolMessage>> {
+    Box::new(ViaBinaryProtocolDecoder::new_exclusive())
 }
 
 /// Encodes [`ViaProtocolMessage`] values into ASCII format for transmission.
@@ -257,6 +328,15 @@ impl ViaAsciiProtocolEncoder {
                 set_c2,
             } => {
                 self.encode_ascii_port_ctrl_change(b'S', *port, *set_c1, *set_c2, out);
+            }
+            ViaProtocolMessage::Hello
+            | ViaProtocolMessage::Goodbye
+            | ViaProtocolMessage::ShiftOut { .. }
+            | ViaProtocolMessage::ShiftIn
+            | ViaProtocolMessage::ShiftOutFree { .. }
+            | ViaProtocolMessage::ShiftReply { .. } => {
+                // Only an exclusive VIA creates these, and it uses the binary encoding.
+                debug_assert!(false, "exclusive message {message:?} sent to an ASCII peer");
             }
         }
     }
@@ -443,6 +523,17 @@ impl ViaBinaryProtocolEncoder {
                     *set_c2,
                 ));
             }
+            ViaProtocolMessage::Hello => out.push(VIA_HELLO),
+            ViaProtocolMessage::Goodbye => out.push(VIA_GOODBYE),
+            ViaProtocolMessage::ShiftOut { data } => out.extend_from_slice(&[VIA_SHIFT_OUT, *data]),
+            ViaProtocolMessage::ShiftIn => out.push(VIA_SHIFT_IN),
+            ViaProtocolMessage::ShiftOutFree { data } => {
+                out.extend_from_slice(&[VIA_SHIFT_OUT_FREE, *data])
+            }
+            ViaProtocolMessage::ShiftReply { data: Some(data) } => {
+                out.extend_from_slice(&[VIA_SHIFT_REPLY_DRIVEN, *data])
+            }
+            ViaProtocolMessage::ShiftReply { data: None } => out.push(VIA_SHIFT_REPLY_NOT_DRIVEN),
         }
     }
 
@@ -755,13 +846,17 @@ enum BinaryDecoderState {
     PortState { message: u8 },
     ResetPort { message: u8 },
     SetPort { message: u8 },
+    ShiftReply,
 }
 
 /// Decodes a binary-encoded byte stream into [`ViaProtocolMessage`] values.
 ///
-/// Invalid data is silently ignored per the protocol specification.
+/// Invalid data is silently ignored per the protocol specification. A decoder made by
+/// [`new_exclusive`](Self::new_exclusive) also decodes the exclusive protocol's peer messages
+/// (Hello, Goodbye, and the Shift Replies); one made by [`new`](Self::new) ignores them.
 pub struct ViaBinaryProtocolDecoder {
     state: BinaryDecoderState,
+    exclusive: bool,
 }
 
 impl Default for ViaBinaryProtocolDecoder {
@@ -781,10 +876,19 @@ impl ProtocolMessageDecoder<ViaProtocolMessage> for ViaBinaryProtocolDecoder {
 }
 
 impl ViaBinaryProtocolDecoder {
-    /// Creates a new decoder with no format selected.
+    /// Creates a new decoder for the binary protocol.
     pub fn new() -> Self {
         Self {
             state: BinaryDecoderState::Idle,
+            exclusive: false,
+        }
+    }
+
+    /// Creates a new decoder for the exclusive protocol.
+    pub fn new_exclusive() -> Self {
+        Self {
+            state: BinaryDecoderState::Idle,
+            exclusive: true,
         }
     }
 
@@ -830,8 +934,24 @@ impl ViaBinaryProtocolDecoder {
                     set_c1: byte & VIA_CTRL1_MASK != 0,
                     set_c2: byte & VIA_CTRL2_MASK != 0,
                 }),
-                _ => None,
+                _ if !self.exclusive => None,
+                _ => match byte {
+                    VIA_HELLO => Some(ViaProtocolMessage::Hello),
+                    VIA_GOODBYE => Some(ViaProtocolMessage::Goodbye),
+                    VIA_SHIFT_REPLY_DRIVEN => {
+                        self.state = BinaryDecoderState::ShiftReply;
+                        None
+                    }
+                    VIA_SHIFT_REPLY_NOT_DRIVEN => {
+                        Some(ViaProtocolMessage::ShiftReply { data: None })
+                    }
+                    _ => None,
+                },
             },
+            BinaryDecoderState::ShiftReply => {
+                self.state = BinaryDecoderState::Idle;
+                Some(ViaProtocolMessage::ShiftReply { data: Some(byte) })
+            }
             BinaryDecoderState::PortState { message } => {
                 self.state = BinaryDecoderState::Idle;
                 Some(ViaProtocolMessage::PortState {
@@ -1719,5 +1839,195 @@ mod tests {
                 set_c2: true
             })
         );
+    }
+
+    /// Encodes `message` with the exclusive encoder and decodes it with the exclusive decoder.
+    fn exclusive_round_trip(message: ViaProtocolMessage) -> (Vec<u8>, Vec<ViaProtocolMessage>) {
+        let mut encoder = new_exclusive_encoder();
+        let mut decoder = new_exclusive_decoder();
+        let mut out = Vec::new();
+        encoder.encode(&message, &mut out);
+        let decoded = out.iter().filter_map(|&b| decoder.feed(b)).collect();
+        (out, decoded)
+    }
+
+    #[test]
+    fn exclusive_encodes_every_new_message() {
+        let cases = [
+            (ViaProtocolMessage::Hello, vec![0b1111_0001]),
+            (ViaProtocolMessage::Goodbye, vec![0b1111_0000]),
+            (
+                ViaProtocolMessage::ShiftOut { data: 0xA5 },
+                vec![0b1110_0000, 0xA5],
+            ),
+            (ViaProtocolMessage::ShiftIn, vec![0b1110_0001]),
+            (
+                ViaProtocolMessage::ShiftOutFree { data: 0x3C },
+                vec![0b1110_0010, 0x3C],
+            ),
+            (
+                ViaProtocolMessage::ShiftReply { data: Some(0x81) },
+                vec![0b1110_1000, 0x81],
+            ),
+            (
+                ViaProtocolMessage::ShiftReply { data: None },
+                vec![0b1110_1001],
+            ),
+        ];
+        for (message, bytes) in cases {
+            let mut encoder = new_exclusive_encoder();
+            let mut out = Vec::new();
+            encoder.encode(&message, &mut out);
+            assert_eq!(out, bytes, "{message:?}");
+        }
+    }
+
+    #[test]
+    fn exclusive_round_trips_peer_messages() {
+        for message in [
+            ViaProtocolMessage::Hello,
+            ViaProtocolMessage::Goodbye,
+            ViaProtocolMessage::ShiftReply { data: Some(0x00) },
+            ViaProtocolMessage::ShiftReply { data: Some(0xFF) },
+            ViaProtocolMessage::ShiftReply { data: Some(0xE8) },
+            ViaProtocolMessage::ShiftReply { data: None },
+        ] {
+            let (_, decoded) = exclusive_round_trip(message);
+            assert_eq!(decoded, vec![message]);
+        }
+    }
+
+    #[test]
+    fn exclusive_round_trips_binary_messages() {
+        for message in [
+            ViaProtocolMessage::PortState {
+                port: b'B',
+                port_state: 0xF1,
+            },
+            ViaProtocolMessage::CtrlState {
+                port: b'A',
+                c1_state: true,
+                c2_state: false,
+            },
+            ViaProtocolMessage::SetPort {
+                port: b'A',
+                port_mask: 0xE0,
+                set_c1: false,
+                set_c2: true,
+            },
+            ViaProtocolMessage::ResetCtrl {
+                port: b'B',
+                reset_c1: true,
+                reset_c2: true,
+            },
+        ] {
+            let (_, decoded) = exclusive_round_trip(message);
+            assert_eq!(decoded, vec![message]);
+        }
+    }
+
+    #[test]
+    fn exclusive_decodes_driven_reply_split_across_feeds() {
+        let mut decoder = new_exclusive_decoder();
+        assert_eq!(decoder.feed(0b1110_1000), None);
+        // The data byte looks like a Hello type byte; it must be taken as data.
+        assert_eq!(
+            decoder.feed(0b1111_0001),
+            Some(ViaProtocolMessage::ShiftReply { data: Some(0xF1) })
+        );
+        assert_eq!(decoder.feed(0b1111_0001), Some(ViaProtocolMessage::Hello));
+    }
+
+    #[test]
+    fn exclusive_decodes_a_stream_of_messages() {
+        let mut decoder = new_exclusive_decoder();
+        let bytes = [
+            0b1111_0001,
+            VIA_TYPE_PORT_STATE,
+            0x12,
+            0b1110_1001,
+            0b1110_1000,
+            0x34,
+            0b1111_0000,
+        ];
+        let decoded: Vec<_> = bytes.iter().filter_map(|&b| decoder.feed(b)).collect();
+        assert_eq!(
+            decoded,
+            vec![
+                ViaProtocolMessage::Hello,
+                ViaProtocolMessage::PortState {
+                    port: b'A',
+                    port_state: 0x12
+                },
+                ViaProtocolMessage::ShiftReply { data: None },
+                ViaProtocolMessage::ShiftReply { data: Some(0x34) },
+                ViaProtocolMessage::Goodbye,
+            ]
+        );
+    }
+
+    #[test]
+    fn exclusive_decoder_ignores_via_to_peer_messages() {
+        let mut decoder = new_exclusive_decoder();
+        // Shift Out and Shift Out (free-running) carry a data byte, but the decoder doesn't
+        // know that: their data bytes are taken as type bytes and ignored if unknown. Use data
+        // bytes with the high bit clear, which every decoder ignores in the idle state.
+        for b in [0b1110_0000, 0x55, 0b1110_0001, 0b1110_0010, 0x2A] {
+            assert_eq!(decoder.feed(b), None, "{b:#010b}");
+        }
+        // The decoder is idle afterwards.
+        assert_eq!(decoder.feed(0b1111_0001), Some(ViaProtocolMessage::Hello));
+    }
+
+    #[test]
+    fn exclusive_decoder_ignores_unknown_low_nibbles() {
+        let mut decoder = new_exclusive_decoder();
+        let known = [0b1110_1000, 0b1110_1001, 0b1111_0000, 0b1111_0001];
+        for b in 0xE0..=0xFFu8 {
+            if known.contains(&b) {
+                continue;
+            }
+            assert_eq!(decoder.feed(b), None, "{b:#010b}");
+            // Still idle: the next byte isn't taken as a data byte.
+            assert_eq!(
+                decoder.feed(0b1111_0001),
+                Some(ViaProtocolMessage::Hello),
+                "after {b:#010b}"
+            );
+        }
+    }
+
+    #[test]
+    fn binary_decoder_ignores_exclusive_type_bytes() {
+        let mut decoder = ViaBinaryProtocolDecoder::new();
+        for b in 0xE0..=0xFFu8 {
+            assert_eq!(decoder.feed(b), None, "{b:#010b}");
+            // Still idle: a following Port State decodes normally.
+            assert_eq!(decoder.feed(VIA_TYPE_PORT_STATE), None);
+            assert_eq!(
+                decoder.feed(0x42),
+                Some(ViaProtocolMessage::PortState {
+                    port: b'A',
+                    port_state: 0x42
+                }),
+                "after {b:#010b}"
+            );
+        }
+    }
+
+    #[test]
+    fn binary_new_decoder_ignores_exclusive_type_bytes() {
+        let mut decoder = new_decoder(ProtocolMessageEncoding::Binary);
+        for b in [0b1111_0001, 0b1111_0000, 0b1110_1001, 0b1110_1000, 0x77] {
+            assert_eq!(decoder.feed(b), None, "{b:#010b}");
+        }
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "exclusive message")]
+    fn ascii_encoder_rejects_exclusive_messages_in_debug() {
+        let (mut encoder, mut out) = ascii_encoder_and_out();
+        encoder.encode(&ViaProtocolMessage::ShiftIn, &mut out);
     }
 }

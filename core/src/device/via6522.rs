@@ -709,6 +709,14 @@ impl Via6522 {
                     self.set_port_b_ctrl(set_c1, set_c2);
                 }
             }
+            // The exclusive protocol's session and shift messages; nothing creates an
+            // exclusive peer yet, so none of these arrive.
+            ViaProtocolMessage::Hello
+            | ViaProtocolMessage::Goodbye
+            | ViaProtocolMessage::ShiftOut { .. }
+            | ViaProtocolMessage::ShiftIn
+            | ViaProtocolMessage::ShiftOutFree { .. }
+            | ViaProtocolMessage::ShiftReply { .. } => {}
         }
     }
 
