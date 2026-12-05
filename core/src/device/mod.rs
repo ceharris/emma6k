@@ -35,7 +35,7 @@ pub use protocol::ptm::{
 };
 pub use protocol::via::{
     ViaAsciiProtocolDecoder, ViaAsciiProtocolEncoder, ViaBinaryProtocolDecoder,
-    ViaBinaryProtocolEncoder, ViaProtocolMessage,
+    ViaBinaryProtocolEncoder, ViaProtocol, ViaProtocolMessage,
 };
 pub use protocol::{ProtocolMessageDecoder, ProtocolMessageEncoder, ProtocolMessageEncoding};
 

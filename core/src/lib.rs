@@ -61,7 +61,7 @@ pub use device::{
 };
 pub use device::{
     ViaAsciiProtocolDecoder, ViaAsciiProtocolEncoder, ViaBinaryProtocolDecoder,
-    ViaBinaryProtocolEncoder, ViaProtocolMessage,
+    ViaBinaryProtocolEncoder, ViaProtocol, ViaProtocolMessage,
 };
 pub use error::{BusConfigError, BusError, CpuBuildError, ExecError};
 pub use exec::{

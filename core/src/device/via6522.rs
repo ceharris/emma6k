@@ -61,12 +61,26 @@
 //! Inbound messages from peripherals are serviced at each `tick` on the bus, and before the
 //! VIA's timers are updated.
 //!
+//! ## Exclusive peer
+//!
+//! With the [`exclusive`](ViaProtocol::Exclusive) protocol, the VIA has a single peer on a
+//! `pipe:` transport, attached with
+//! [`attach_exclusive_transport`](Via6522::attach_exclusive_transport). It sends the peer nothing
+//! until the peer sends Hello, which starts a session and brings a state dump; Goodbye, or the
+//! pipe closing, ends the session. The VIA doesn't echo back state the peer itself set, but still
+//! reports changes it makes in response, such as a CB2 handshake released by a CB1 edge.
+//!
 
-use super::IoDevice;
 use super::protocol::manager::ProtocolManager;
-use super::protocol::via::ViaProtocolMessage;
-use super::protocol::{ProtocolMessageEncoding, via};
-use crate::{ChannelRelay, LogCategory, LogLevel, LogSender, Transport, TransportEvent, log_msg};
+use super::protocol::via::{ViaProtocol, ViaProtocolMessage};
+use super::protocol::{
+    ProtocolMessageDecoder, ProtocolMessageEncoder, ProtocolMessageEncoding, via,
+};
+use super::{DeviceEvent, ErrorSender, IoDevice};
+use crate::{
+    ChannelRelay, LogCategory, LogLevel, LogSender, Transport, TransportError, TransportEvent,
+    log_msg,
+};
 use std::time::Duration;
 
 // --- IFR/IER bit masks ---
@@ -105,12 +119,61 @@ const PCR_CB2_MASK: u8 = 0xE0;
 const T1_MODE_ONE_SHOT: u8 = 0x00; // reserved for explicit mode comparison
 const T1_MODE_FREE_RUN: u8 = 0x40;
 
+/// The VIA's connection to its peripherals.
+enum Peer {
+    /// No transport attached.
+    None,
+    /// Any number of peers over a multipoint transport (`ascii` or `binary`).
+    Multipoint(ProtocolManager<ViaProtocolMessage>),
+    /// One peer over a `pipe:` transport (`exclusive`).
+    Exclusive(ExclusivePeer),
+}
+
+/// The single peer of an `exclusive` VIA, and its session state.
+struct ExclusivePeer {
+    transport: Box<dyn Transport>,
+    relay: ChannelRelay<u8>,
+    encoder: Box<dyn ProtocolMessageEncoder<ViaProtocolMessage>>,
+    decoder: Box<dyn ProtocolMessageDecoder<ViaProtocolMessage>>,
+    /// True between the peer's Hello and its Goodbye (or the pipe closing).
+    in_session: bool,
+    /// Reused buffer for one encoded message.
+    out: Vec<u8>,
+}
+
+impl ExclusivePeer {
+    /// Sends `message` to the peer, in one `send_bytes` call so that it is never split, if
+    /// the peer is in session.
+    fn send(&mut self, message: &ViaProtocolMessage) {
+        if self.in_session {
+            self.out.clear();
+            self.encoder.encode(message, &mut self.out);
+            // A full ring drops the whole message; the transport's reporter counts the drop.
+            self.transport.send_bytes(&self.out);
+        }
+    }
+
+    /// Decodes every byte waiting in the relay.
+    fn receive(&mut self) -> Vec<ViaProtocolMessage> {
+        let mut messages = Vec::new();
+        let decoder = &mut self.decoder;
+        self.relay.drain_into(|b| {
+            if let Some(message) = decoder.feed(b) {
+                messages.push(message);
+            }
+        });
+        messages
+    }
+}
+
 /// WDC 65C22 Versatile Interface Adapter.
 pub struct Via6522 {
     name: &'static str,
     address: u16,
-    protocol: ProtocolMessageEncoding,
-    protocol_manager: Option<ProtocolManager<ViaProtocolMessage>>,
+    protocol: ViaProtocol,
+    peer: Peer,
+    /// Reports peer protocol errors as device events; `None` drops them.
+    error_sender: Option<ErrorSender>,
 
     // --- Port registers ---
     /// Output register B — written bits drive output pins on port B.
@@ -194,8 +257,9 @@ impl Via6522 {
         Self {
             name,
             address: 0,
-            protocol: ProtocolMessageEncoding::Ascii,
-            protocol_manager: None,
+            protocol: ViaProtocol::Ascii,
+            peer: Peer::None,
+            error_sender: None,
             orb: 0,
             ora: 0,
             ddrb: 0,
@@ -241,27 +305,74 @@ impl Via6522 {
         self.log_sender = sender;
     }
 
-    /// Sets the protocol format to use in communication with peripherals
-    pub fn with_protocol(mut self, protocol: ProtocolMessageEncoding) -> Self {
-        self.protocol = protocol;
+    /// Installs a sender for device events, used to report peer protocol errors.
+    pub fn set_error_sender(&mut self, sender: ErrorSender) {
+        self.error_sender = Some(sender);
+    }
+
+    /// Sets the protocol to use in communication with peripherals. A
+    /// [`ProtocolMessageEncoding`] converts to the matching multipoint protocol.
+    pub fn with_protocol(mut self, protocol: impl Into<ViaProtocol>) -> Self {
+        self.protocol = protocol.into();
         self
     }
 
-    /// Attaches a transport and its paired tagged relay. All attached
-    /// transports receive every port and control-signal state change; any
-    /// number of peripherals may be connected simultaneously.
+    /// Attaches a multipoint transport and its paired tagged relay, for the `ascii` and
+    /// `binary` protocols. All attached transports receive every port and control-signal state
+    /// change; any number of peripherals may be connected simultaneously.
+    ///
+    /// An `exclusive` VIA uses [`attach_exclusive_transport`](Self::attach_exclusive_transport)
+    /// instead; called on one, this falls back to the binary encoding.
     pub fn attach_transport(
         &mut self,
         transport: Box<dyn Transport>,
         relay: ChannelRelay<TransportEvent>,
     ) {
-        self.protocol_manager = Some(ProtocolManager::new(
-            self.protocol,
+        debug_assert!(
+            self.protocol != ViaProtocol::Exclusive,
+            "an exclusive VIA needs attach_exclusive_transport"
+        );
+        let encoding = self
+            .protocol
+            .multipoint_encoding()
+            .unwrap_or(ProtocolMessageEncoding::Binary);
+        self.peer = Peer::Multipoint(ProtocolManager::new(
+            encoding,
             transport,
             relay,
             via::new_encoder,
             via::new_decoder,
         ))
+    }
+
+    /// Attaches the single peer of the `exclusive` protocol: a point-to-point transport (a
+    /// `pipe:` in configuration) and its byte relay. Sets the protocol to `exclusive`.
+    ///
+    /// The VIA sends the peer nothing until the peer sends Hello.
+    pub fn attach_exclusive_transport(
+        &mut self,
+        transport: Box<dyn Transport>,
+        relay: ChannelRelay<u8>,
+    ) {
+        self.protocol = ViaProtocol::Exclusive;
+        self.peer = Peer::Exclusive(ExclusivePeer {
+            transport,
+            relay,
+            encoder: via::new_exclusive_encoder(),
+            decoder: via::new_exclusive_decoder(),
+            in_session: false,
+            out: Vec::with_capacity(2),
+        });
+    }
+
+    /// Reports a peer protocol error as a device event.
+    fn report_protocol_error(&self, message: &str) {
+        if let Some(sender) = &self.error_sender {
+            let _ = sender.send(DeviceEvent::TransportError {
+                device: self.identity(),
+                error: TransportError::Protocol(message.to_string()),
+            });
+        }
     }
 
     // --- IFR helpers ---
@@ -340,32 +451,103 @@ impl Via6522 {
     }
 
     fn send_to_all(&mut self, message: ViaProtocolMessage) {
-        if let Some(pm) = self.protocol_manager.as_mut() {
+        match &mut self.peer {
+            Peer::None => {}
+            Peer::Multipoint(pm) => pm.send_to_all(&message),
+            Peer::Exclusive(peer) => peer.send(&message),
+        }
+    }
+
+    /// Sends state the peer itself set back to it: to every multipoint peer, which includes the
+    /// one that set it, but never to an exclusive peer.
+    fn echo(&mut self, message: ViaProtocolMessage) {
+        if let Peer::Multipoint(pm) = &mut self.peer {
             pm.send_to_all(&message);
         }
     }
 
     fn send_state_to_all(&mut self, messages: Vec<ViaProtocolMessage>) {
-        if let Some(pm) = self.protocol_manager.as_mut() {
-            pm.send_all_to_all(&messages);
+        match &mut self.peer {
+            Peer::None => {}
+            Peer::Multipoint(pm) => pm.send_all_to_all(&messages),
+            Peer::Exclusive(peer) => {
+                for message in &messages {
+                    peer.send(message);
+                }
+            }
         }
     }
 
+    /// Applies whatever the peer has sent. `tick` calls this twice per cycle, so the check for
+    /// pending input stays small enough to inline and the work is out of line.
+    #[inline]
     fn poll_transports(&mut self) {
-        if self
-            .protocol_manager
-            .as_ref()
-            .is_some_and(|pm| pm.has_pending())
-        {
-            let state = self.current_state();
-            let messages = self
-                .protocol_manager
-                .as_mut()
-                .unwrap()
-                .poll_transport(&state);
-            for message in messages {
-                self.apply_message(message);
+        let pending = match &self.peer {
+            Peer::None => false,
+            Peer::Multipoint(pm) => pm.has_pending(),
+            Peer::Exclusive(peer) => !peer.relay.is_empty(),
+        };
+        if pending {
+            self.service_peer();
+        }
+    }
+
+    #[inline(never)]
+    fn service_peer(&mut self) {
+        match &mut self.peer {
+            Peer::None => {}
+            Peer::Multipoint(_) => {
+                let state = self.current_state();
+                let Peer::Multipoint(pm) = &mut self.peer else {
+                    unreachable!()
+                };
+                let messages = pm.poll_transport(&state);
+                for message in messages {
+                    self.apply_message(message);
+                }
             }
+            Peer::Exclusive(peer) => {
+                let messages = peer.receive();
+                for message in messages {
+                    self.apply_message(message);
+                }
+            }
+        }
+    }
+
+    /// Ends the exclusive peer's session if its pipe has closed. Called once per `tick`: the
+    /// check is a dynamic call, too costly for every half-cycle's poll.
+    #[inline]
+    fn check_peer_connected(&mut self) {
+        if let Peer::Exclusive(peer) = &mut self.peer
+            && peer.in_session
+            && !peer.transport.is_connected()
+        {
+            peer.in_session = false;
+        }
+    }
+
+    /// Returns the exclusive peer, if the VIA has one.
+    fn exclusive_peer(&mut self) -> Option<&mut ExclusivePeer> {
+        match &mut self.peer {
+            Peer::Exclusive(peer) => Some(peer),
+            _ => None,
+        }
+    }
+
+    /// Hello from the exclusive peer: starts a session, or restarts one, and sends the state.
+    fn start_session(&mut self) {
+        if let Some(peer) = self.exclusive_peer() {
+            peer.in_session = true;
+            let state = self.current_state();
+            self.send_state_to_all(state);
+        }
+    }
+
+    /// Goodbye from the exclusive peer: ends the session.
+    fn end_session(&mut self) {
+        if let Some(peer) = self.exclusive_peer() {
+            peer.in_session = false;
         }
     }
 
@@ -388,7 +570,7 @@ impl Via6522 {
             // outputs are driven by ORA and must not echo a peripheral's own pull back to it.
             let new_port_a = self.read_port_a();
             if old_port_a != new_port_a {
-                self.send_to_all(ViaProtocolMessage::PortState {
+                self.echo(ViaProtocolMessage::PortState {
                     port: b'A',
                     port_state: new_port_a,
                 });
@@ -445,7 +627,7 @@ impl Via6522 {
     fn update_port_a_ctrl(&mut self, c1_state: bool, c2_state: bool) {
         let changed = self.update_ca1(c1_state) | self.update_ca2(c2_state);
         if changed {
-            self.send_to_all(ViaProtocolMessage::CtrlState {
+            self.echo(ViaProtocolMessage::CtrlState {
                 port: b'A',
                 c1_state,
                 c2_state,
@@ -462,7 +644,7 @@ impl Via6522 {
             changed |= self.update_ca2(false);
         }
         if changed {
-            self.send_to_all(ViaProtocolMessage::CtrlState {
+            self.echo(ViaProtocolMessage::CtrlState {
                 port: b'A',
                 c1_state: self.ca1,
                 c2_state: self.ca2,
@@ -479,7 +661,7 @@ impl Via6522 {
             changed |= self.update_ca2(true);
         }
         if changed {
-            self.send_to_all(ViaProtocolMessage::CtrlState {
+            self.echo(ViaProtocolMessage::CtrlState {
                 port: b'A',
                 c1_state: self.ca1,
                 c2_state: self.ca2,
@@ -505,7 +687,7 @@ impl Via6522 {
             // outputs are driven by ORB and must not echo a peripheral's own pull back to it.
             let new_port_b = self.read_port_b();
             if old_port_b != new_port_b {
-                self.send_to_all(ViaProtocolMessage::PortState {
+                self.echo(ViaProtocolMessage::PortState {
                     port: b'B',
                     port_state: new_port_b,
                 });
@@ -597,7 +779,7 @@ impl Via6522 {
     fn update_port_b_ctrl(&mut self, c1_state: bool, c2_state: bool) {
         let changed = self.update_cb1(c1_state) | self.update_cb2(c2_state);
         if changed {
-            self.send_to_all(ViaProtocolMessage::CtrlState {
+            self.echo(ViaProtocolMessage::CtrlState {
                 port: b'B',
                 c1_state,
                 c2_state,
@@ -614,7 +796,7 @@ impl Via6522 {
             changed |= self.update_cb2(false);
         }
         if changed {
-            self.send_to_all(ViaProtocolMessage::CtrlState {
+            self.echo(ViaProtocolMessage::CtrlState {
                 port: b'B',
                 c1_state: self.cb1,
                 c2_state: self.cb2,
@@ -631,7 +813,7 @@ impl Via6522 {
             changed |= self.update_cb2(true);
         }
         if changed {
-            self.send_to_all(ViaProtocolMessage::CtrlState {
+            self.echo(ViaProtocolMessage::CtrlState {
                 port: b'B',
                 c1_state: self.cb1,
                 c2_state: self.cb2,
@@ -709,14 +891,17 @@ impl Via6522 {
                     self.set_port_b_ctrl(set_c1, set_c2);
                 }
             }
-            // The exclusive protocol's session and shift messages; nothing creates an
-            // exclusive peer yet, so none of these arrive.
-            ViaProtocolMessage::Hello
-            | ViaProtocolMessage::Goodbye
-            | ViaProtocolMessage::ShiftOut { .. }
+            // Only the exclusive decoder produces the session and shift messages.
+            ViaProtocolMessage::Hello => self.start_session(),
+            ViaProtocolMessage::Goodbye => self.end_session(),
+            ViaProtocolMessage::ShiftReply { .. } => {
+                // No shift ever waits for a reply yet: every reply is unexpected.
+                self.report_protocol_error("shift reply with no shift pending");
+            }
+            // VIA → peer messages, which the exclusive decoder never produces.
+            ViaProtocolMessage::ShiftOut { .. }
             | ViaProtocolMessage::ShiftIn
-            | ViaProtocolMessage::ShiftOutFree { .. }
-            | ViaProtocolMessage::ShiftReply { .. } => {}
+            | ViaProtocolMessage::ShiftOutFree { .. } => {}
         }
     }
 
@@ -1228,6 +1413,7 @@ impl IoDevice for Via6522 {
     }
 
     fn tick(&mut self, cycles: u32) {
+        self.check_peer_connected();
         self.poll_transports();
         for i in 0..2 * cycles {
             if self.sr_count > 0 && matches!(self.sr_mode(), SR_MODE_IN_PHI2 | SR_MODE_OUT_PHI2) {
@@ -1243,7 +1429,9 @@ impl IoDevice for Via6522 {
 
     fn reset(&mut self) {
         let address = self.address;
-        let protocol_manager = std::mem::take(&mut self.protocol_manager);
+        let protocol = self.protocol;
+        let peer = std::mem::replace(&mut self.peer, Peer::None);
+        let error_sender = self.error_sender.take();
         // state that must be preserved because it is under peripheral control
         let input_b = self.input_b;
         let input_a = self.input_a;
@@ -1261,7 +1449,9 @@ impl IoDevice for Via6522 {
         let log_sender = self.log_sender.clone();
         *self = Self::new(self.name);
         self.address = address;
-        self.protocol_manager = protocol_manager;
+        self.protocol = protocol;
+        self.peer = peer;
+        self.error_sender = error_sender;
         self.log_sender = log_sender;
         // restore state under peripheral control
         self.input_b = input_b;
@@ -1301,8 +1491,13 @@ impl IoDevice for Via6522 {
     }
 
     fn shutdown(&mut self) {
-        if let Some(pm) = self.protocol_manager.as_mut() {
-            pm.shutdown();
+        match &mut self.peer {
+            Peer::None => {}
+            Peer::Multipoint(pm) => pm.shutdown(),
+            Peer::Exclusive(peer) => {
+                peer.in_session = false;
+                peer.transport.shutdown();
+            }
         }
     }
 }
@@ -1312,6 +1507,8 @@ mod tests {
     use super::*;
     use crate::transport::InternalPipeTransport;
     use crossbeam_channel::{Sender, unbounded};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
     const DEVICE_NAME: &str = "via6522";
@@ -1321,6 +1518,14 @@ mod tests {
 
     fn device() -> Via6522 {
         Via6522::new(DEVICE_NAME)
+    }
+
+    /// The multipoint protocol manager of a VIA attached with `attach_transport`.
+    fn manager(via: &Via6522) -> &ProtocolManager<ViaProtocolMessage> {
+        match &via.peer {
+            Peer::Multipoint(pm) => pm,
+            _ => panic!("no multipoint peer attached"),
+        }
     }
 
     #[test]
@@ -1374,7 +1579,7 @@ mod tests {
     fn wait_for_relay(via: &Via6522, tx: &Sender<TransportEvent>, expected_total: usize) {
         wait_for_channel_drain(tx);
         wait_until(
-            || via.protocol_manager.as_ref().unwrap().pending_len() >= expected_total,
+            || manager(via).pending_len() >= expected_total,
             "relay did not buffer the expected event(s) in time",
         );
     }
@@ -1382,7 +1587,7 @@ mod tests {
     /// Sends a single `Data(TAG, byte)` event and blocks until `via`'s relay
     /// has actually buffered it.
     fn send_byte(via: &Via6522, tx: &Sender<TransportEvent>, byte: u8) {
-        let baseline = via.protocol_manager.as_ref().unwrap().pending_len();
+        let baseline = manager(via).pending_len();
         tx.send(TransportEvent::Data(TAG, byte)).unwrap();
         wait_for_relay(via, tx, baseline + 1);
     }
@@ -1414,7 +1619,7 @@ mod tests {
     /// already-connected peer established by `device_with_pipe`, and blocks
     /// until `via`'s relay has actually buffered all of them.
     fn send_bytes(via: &Via6522, tx: &Sender<TransportEvent>, s: &str) {
-        let baseline = via.protocol_manager.as_ref().unwrap().pending_len();
+        let baseline = manager(via).pending_len();
         for &b in s.as_bytes() {
             tx.send(TransportEvent::Data(TAG, b)).unwrap();
         }
@@ -3967,5 +4172,258 @@ mod tests {
         assert_eq!(device.t2_latch_lo, 0x55);
         assert_eq!(device.t2_latch_hi, 0xaa);
         assert_eq!(device.sr, 0xd2);
+    }
+
+    // --- Exclusive peer: session ---
+
+    /// A transport that records what the VIA sends, with a connection flag the test controls.
+    struct RecordingTransport {
+        sent: Arc<Mutex<Vec<u8>>>,
+        connected: Arc<AtomicBool>,
+    }
+
+    impl Transport for RecordingTransport {
+        fn send(&mut self, byte: u8) {
+            self.sent.lock().unwrap().push(byte);
+        }
+
+        fn send_bytes(&mut self, bytes: &[u8]) -> bool {
+            self.sent.lock().unwrap().extend_from_slice(bytes);
+            true
+        }
+
+        fn is_connected(&self) -> bool {
+            self.connected.load(Ordering::Acquire)
+        }
+
+        fn shutdown(&mut self) {
+            self.connected.store(false, Ordering::Release);
+        }
+    }
+
+    /// An exclusive VIA and the test's ends of its peer: bytes the VIA sent, the connection
+    /// flag, the sender feeding the VIA's relay, and the device events it reported.
+    struct ExclusiveFixture {
+        via: Via6522,
+        sent: Arc<Mutex<Vec<u8>>>,
+        connected: Arc<AtomicBool>,
+        tx: Sender<u8>,
+        events: crate::ErrorReceiver,
+    }
+
+    impl ExclusiveFixture {
+        fn new() -> Self {
+            let sent = Arc::new(Mutex::new(Vec::new()));
+            let connected = Arc::new(AtomicBool::new(true));
+            let (tx, rx) = unbounded();
+            let relay = ChannelRelay::spawn(rx, 256);
+            let (error_sender, events) = crate::device_event_channel();
+            let mut via = Via6522::new(DEVICE_NAME).with_address(0xC000);
+            via.attach_exclusive_transport(
+                Box::new(RecordingTransport {
+                    sent: Arc::clone(&sent),
+                    connected: Arc::clone(&connected),
+                }),
+                relay,
+            );
+            via.set_error_sender(error_sender);
+            Self {
+                via,
+                sent,
+                connected,
+                tx,
+                events,
+            }
+        }
+
+        /// Feeds `bytes` from the peer and waits until the VIA's relay has buffered them all.
+        fn feed(&mut self, bytes: &[u8]) {
+            let relay_len = |via: &Via6522| match &via.peer {
+                Peer::Exclusive(peer) => peer.relay.len(),
+                _ => unreachable!(),
+            };
+            let expected = relay_len(&self.via) + bytes.len();
+            for &b in bytes {
+                self.tx.send(b).unwrap();
+            }
+            wait_until(
+                || relay_len(&self.via) >= expected,
+                "relay did not buffer the peer's bytes in time",
+            );
+        }
+
+        /// Feeds `bytes` from the peer and ticks the VIA once to apply them.
+        fn receive(&mut self, bytes: &[u8]) {
+            self.feed(bytes);
+            self.via.tick(1);
+        }
+
+        /// Takes every byte the VIA has sent so far.
+        fn take_sent(&self) -> Vec<u8> {
+            std::mem::take(&mut *self.sent.lock().unwrap())
+        }
+
+        fn in_session(&self) -> bool {
+            match &self.via.peer {
+                Peer::Exclusive(peer) => peer.in_session,
+                _ => unreachable!(),
+            }
+        }
+    }
+
+    const HELLO: u8 = 0b1111_0001;
+    const GOODBYE: u8 = 0b1111_0000;
+    /// The state dump of a VIA with every port and control line low.
+    const ZERO_STATE: [u8; 6] = [0x80, 0x00, 0x90, 0x84, 0x00, 0x94];
+
+    #[test]
+    fn exclusive_sends_nothing_before_hello() {
+        let mut f = ExclusiveFixture::new();
+        f.via.write(0xC002, 0xFF); // DDRB
+        f.via.write(0xC000, 0x55); // ORB
+        f.via.tick(4);
+        f.via.reset();
+        assert!(f.take_sent().is_empty());
+        assert!(!f.in_session());
+    }
+
+    #[test]
+    fn exclusive_hello_brings_a_state_dump() {
+        let mut f = ExclusiveFixture::new();
+        f.receive(&[HELLO]);
+        assert!(f.in_session());
+        assert_eq!(f.take_sent(), ZERO_STATE);
+    }
+
+    #[test]
+    fn exclusive_second_hello_brings_another_state_dump() {
+        let mut f = ExclusiveFixture::new();
+        f.receive(&[HELLO]);
+        f.take_sent();
+        f.via.write(0xC003, 0xFF); // DDRA
+        f.via.write(0xC001, 0xA5); // ORA
+        f.take_sent();
+        f.receive(&[HELLO]);
+        assert!(f.in_session());
+        assert_eq!(f.take_sent(), [0x80, 0xA5, 0x90, 0x84, 0x00, 0x94]);
+    }
+
+    #[test]
+    fn exclusive_cpu_port_writes_are_sent_in_session() {
+        let mut f = ExclusiveFixture::new();
+        f.receive(&[HELLO]);
+        f.take_sent();
+        f.via.write(0xC002, 0xFF); // DDRB: ORB (0) now drives every pin; no change
+        f.via.write(0xC000, 0x55); // ORB
+        assert_eq!(f.take_sent(), [0x84, 0x55]);
+    }
+
+    #[test]
+    fn exclusive_peer_port_changes_are_applied_and_not_echoed() {
+        let mut f = ExclusiveFixture::new();
+        f.receive(&[HELLO]);
+        f.take_sent();
+        // Port State A = 0x0F, Set Port B bits 0xF0, Reset Port B bits 0x30.
+        f.receive(&[0x80, 0x0F, 0b1011_0100, 0xF0, 0b1010_0100, 0x30]);
+        assert_eq!(f.via.read(0xC001), 0x0F);
+        assert_eq!(f.via.read(0xC000), 0xC0);
+        assert!(f.take_sent().is_empty());
+    }
+
+    #[test]
+    fn exclusive_peer_control_changes_are_applied_and_not_echoed() {
+        let mut f = ExclusiveFixture::new();
+        f.via.write(0xC00C, 0x01); // PCR: CA1 active on the rising edge
+        f.receive(&[HELLO]);
+        f.take_sent();
+        // Ctrl State A: CA1 high, CA2 high.
+        f.receive(&[0b1001_0011]);
+        assert!(f.via.ca1 && f.via.ca2);
+        assert_ne!(f.via.peek(0xC00D) & IRQ_CA1, 0);
+        // Reset Ctrl A: CA2; Set Ctrl B: CB1; Reset Ctrl B: CB1.
+        f.receive(&[0b1100_0001, 0b1101_0110, 0b1100_0110]);
+        assert!(f.via.ca1 && !f.via.ca2 && !f.via.cb1);
+        assert!(f.take_sent().is_empty());
+    }
+
+    #[test]
+    fn exclusive_cb2_handshake_released_by_peer_cb1_edge_is_sent() {
+        let mut f = ExclusiveFixture::new();
+        // PCR: CB1 active on the rising edge; CB2 handshake output (mode 100).
+        f.via.write(0xC00C, 0x90);
+        f.receive(&[HELLO]);
+        f.take_sent();
+        assert!(!f.via.cb2);
+        f.receive(&[0b1101_0110]); // Set Ctrl B: CB1
+        assert!(f.via.cb2);
+        // Set Ctrl B: CB2, and no Ctrl State echo of CB1.
+        assert_eq!(f.take_sent(), [0b1101_0101]);
+    }
+
+    #[test]
+    fn exclusive_goodbye_ends_the_session() {
+        let mut f = ExclusiveFixture::new();
+        f.receive(&[HELLO]);
+        f.take_sent();
+        f.receive(&[GOODBYE]);
+        assert!(!f.in_session());
+        f.via.write(0xC002, 0xFF);
+        f.via.write(0xC000, 0x55);
+        f.via.reset();
+        assert!(f.take_sent().is_empty());
+        // The peer's messages still apply outside a session.
+        f.receive(&[0x80, 0x3C]);
+        assert_eq!(f.via.read(0xC001), 0x3C);
+    }
+
+    #[test]
+    fn exclusive_disconnected_transport_ends_the_session() {
+        let mut f = ExclusiveFixture::new();
+        f.receive(&[HELLO]);
+        f.take_sent();
+        f.connected.store(false, Ordering::Release);
+        f.via.tick(1);
+        assert!(!f.in_session());
+        f.via.write(0xC002, 0xFF);
+        f.via.write(0xC000, 0x55);
+        assert!(f.take_sent().is_empty());
+    }
+
+    #[test]
+    fn exclusive_reset_in_session_sends_a_state_dump() {
+        let mut f = ExclusiveFixture::new();
+        f.receive(&[HELLO]);
+        f.take_sent();
+        f.via.reset();
+        assert!(f.in_session());
+        assert_eq!(f.take_sent(), ZERO_STATE);
+    }
+
+    #[test]
+    fn exclusive_unexpected_shift_reply_is_reported() {
+        let mut f = ExclusiveFixture::new();
+        f.receive(&[HELLO, 0b1110_1000, 0x42, 0b1110_1001]);
+        for _ in 0..2 {
+            match f.events.try_recv() {
+                Ok(DeviceEvent::TransportError {
+                    device,
+                    error: TransportError::Protocol(message),
+                }) => {
+                    assert_eq!(device, f.via.identity());
+                    assert!(message.contains("no shift pending"), "{message}");
+                }
+                other => panic!("expected a protocol error event, got {other:?}"),
+            }
+        }
+        assert!(f.events.try_recv().is_err());
+    }
+
+    #[test]
+    fn exclusive_peer_survives_reset() {
+        let mut f = ExclusiveFixture::new();
+        f.via.reset();
+        f.receive(&[HELLO]);
+        assert!(f.in_session());
+        assert_eq!(f.take_sent(), ZERO_STATE);
     }
 }

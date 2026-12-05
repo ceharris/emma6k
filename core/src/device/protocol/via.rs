@@ -122,6 +122,87 @@
 //! The binary decoder ignores all of the messages in this table.
 
 use super::{ProtocolMessageDecoder, ProtocolMessageEncoder, ProtocolMessageEncoding};
+use serde::{Deserialize, Serialize};
+use std::fmt::{Display, Formatter};
+use std::str::FromStr;
+
+/// The VIA's peer protocol: one of the two multipoint encodings, or the exclusive protocol.
+///
+/// The MC6840 shares [`ProtocolMessageEncoding`] and must not accept `exclusive`, so the VIA has
+/// its own enum.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub enum ViaProtocol {
+    /// The ASCII protocol, for any number of peers over a multipoint transport.
+    #[default]
+    Ascii,
+    /// The binary protocol, for any number of peers over a multipoint transport.
+    Binary,
+    /// The exclusive protocol, for one peer over a `pipe:` transport.
+    Exclusive,
+}
+
+impl ViaProtocol {
+    /// The multipoint encoding this protocol uses, or `None` for [`Exclusive`](Self::Exclusive).
+    pub fn multipoint_encoding(self) -> Option<ProtocolMessageEncoding> {
+        match self {
+            ViaProtocol::Ascii => Some(ProtocolMessageEncoding::Ascii),
+            ViaProtocol::Binary => Some(ProtocolMessageEncoding::Binary),
+            ViaProtocol::Exclusive => None,
+        }
+    }
+}
+
+impl From<ProtocolMessageEncoding> for ViaProtocol {
+    fn from(encoding: ProtocolMessageEncoding) -> Self {
+        match encoding {
+            ProtocolMessageEncoding::Ascii => ViaProtocol::Ascii,
+            ProtocolMessageEncoding::Binary => ViaProtocol::Binary,
+        }
+    }
+}
+
+impl Display for ViaProtocol {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ViaProtocol::Ascii => write!(f, "ascii"),
+            ViaProtocol::Binary => write!(f, "binary"),
+            ViaProtocol::Exclusive => write!(f, "exclusive"),
+        }
+    }
+}
+
+impl FromStr for ViaProtocol {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.to_ascii_lowercase().as_str() {
+            "ascii" => Ok(ViaProtocol::Ascii),
+            "binary" => Ok(ViaProtocol::Binary),
+            "exclusive" => Ok(ViaProtocol::Exclusive),
+            _ => Err(format!(
+                "Invalid VIA protocol '{s}'; try '{}', '{}' or '{}'",
+                ViaProtocol::Ascii,
+                ViaProtocol::Binary,
+                ViaProtocol::Exclusive
+            )),
+        }
+    }
+}
+
+impl TryFrom<String> for ViaProtocol {
+    type Error = String;
+
+    fn try_from(s: String) -> Result<Self, Self::Error> {
+        s.parse()
+    }
+}
+
+impl From<ViaProtocol> for String {
+    fn from(v: ViaProtocol) -> Self {
+        v.to_string()
+    }
+}
 
 const VIA_CTRL1_MASK: u8 = 0b00000010;
 const VIA_CTRL2_MASK: u8 = 0b00000001;
