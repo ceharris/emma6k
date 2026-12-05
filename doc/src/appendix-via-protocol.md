@@ -5,12 +5,18 @@ state with a [VIA](io-devices.md#6522-versatile-interface-adapter-via6522)
 device (config type `via/6522`) over an attached
 [transport](io-devices.md#transport-options).
 
+For a single peripheral launched over a `pipe:` transport, and especially one
+that uses the shift register, see the
+[VIA Exclusive Protocol](appendix-via-exclusive-protocol.md). It builds on this
+page's binary encoding.
+
 ## Connection semantics
 
-The VIA supports multiple concurrent peripheral connections over a
-multipoint transport (`tcp:` or `unix:`) — `pty:`/`pipe:` transports are
-point-to-point and can't tag messages per connected client, so the config
-module rejects them for `via/6522` at instantiation time. Just as on real
+With the `ascii` and `binary` protocols, the VIA supports multiple concurrent
+peripheral connections over a multipoint transport (`tcp:` or `unix:`).
+`pty:`/`pipe:` transports are point-to-point and can't tag messages per
+connected client, so a VIA using either of these protocols rejects them when
+the profile loads. The `exclusive` protocol is the one that takes a `pipe:`. Just as on real
 hardware, it's up to the peripherals themselves not to interfere with each
 other (e.g. two peripherals both driving the same output pin).
 
@@ -25,7 +31,9 @@ signaling in either direction.
 Message encoding — ASCII or Binary — is chosen per device at configuration
 time via the `protocol` attribute (`protocol = "ascii"` or `protocol =
 "binary"`; default `ascii`), not negotiated per connection. Every peripheral
-connected to a given VIA instance uses the same encoding.
+connected to a given VIA instance uses the same encoding. The third value,
+`protocol = "exclusive"`, selects the
+[VIA Exclusive Protocol](appendix-via-exclusive-protocol.md) instead.
 
 ```toml
 [[devices]]

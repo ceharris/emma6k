@@ -231,7 +231,7 @@ debugger reads the same `EMMA6K_` variables.
 | `console`       |     2     | `transport` (optional), `break` (optional byte: break-key code)                     |
 | `acia/6551`     |     4     | `transport` (optional), `with-tdre-bug` (bool), `with-overrun` (bool)               |
 | `acia/6850`     |     2     | `transport` (optional)                                                              |
-| `via/6522`      |    16     | `transport` (optional), `protocol` (`ascii` or `binary`, optional)                  |
+| `via/6522`      |    16     | `transport` (optional), `protocol` (`ascii`, `binary` or `exclusive`, optional; `exclusive` needs `pipe:`) |
 | `ptm/6840`      |     8     | `transport` (optional), `protocol` (`ascii` or `binary`, optional)                  |
 | `display/matrix`| variable  | `arrangement` (required `COLSxROWS`; `columns * rows` must be 1, 2, 4, or 8), `register-address` (required), `frame_rate_hz`, `transport` (optional, `pipe:` only) |
 | `display/lcd`   |     2     | `geometry` (optional, default `16x2`), `cgrom` (optional, `a00`/`a02`/path), `polarity`, `backlight` (optional presets), `background`, `foreground` (optional hex overrides), `transport` (optional, `pipe:` only) |

@@ -17,7 +17,10 @@ Two families of protocol, serving different needs:
   real VIA or PTM talks to the hardware wired to its pins. A newly connected
   peripheral receives a full state dump; every peripheral thereafter sees
   every state change, whether it originated on the device (a program writing
-  a register) or from another connected peripheral.
+  a register) or from another connected peripheral. The
+  [VIA Exclusive Protocol](appendix-via-exclusive-protocol.md) is the VIA's
+  single-peripheral variant, with a session and a byte-at-a-time shift
+  register exchange.
 - **External rendering protocols** — the [Character Display](appendix-display-protocol.md),
   [LED Matrix](appendix-led-matrix-protocol.md), and
   [LCD Display](appendix-lcd-display-protocol.md) protocols stream composited
@@ -33,6 +36,7 @@ Two families of protocol, serving different needs:
 | Protocol | Device (config `type`) | Direction | Encoding | Transport requirement |
 |----------|-------------------------|-----------|----------|------------------------|
 | [VIA Peer Protocol](appendix-via-protocol.md) | VIA (`via/6522`) | bidirectional | ASCII or Binary, selected by `protocol=` | multipoint (`tcp:`/`unix:`) |
+| [VIA Exclusive Protocol](appendix-via-exclusive-protocol.md) | VIA (`via/6522`) | bidirectional, one peripheral | Binary, selected by `protocol = "exclusive"` | `pipe:` only |
 | [PTM Peer Protocol](appendix-ptm-protocol.md) | PTM (`ptm/6840`) | bidirectional | ASCII or Binary, selected by `protocol=` | multipoint (`tcp:`/`unix:`) |
 | [Character Display External Protocol](appendix-display-protocol.md) | Character Display (`display`) | outbound frames + inbound keystrokes | Binary only | atomic send (`pipe:` only) |
 | [LED Matrix External Protocol](appendix-led-matrix-protocol.md) | LED Matrix (`display/matrix`) | outbound only | Binary only | atomic send (`pipe:` only) |
@@ -45,4 +49,6 @@ framed with no length prefixes or delimiters; a partial write would desync
 the stream with no way to resynchronize. In practice this rules out every
 transport but `pipe:`, and each device rejects any other transport spec at
 configuration time. The peer-communication protocols have no such
-requirement, since every message is short and self-delimiting.
+requirement, since every message is short and self-delimiting. The VIA
+Exclusive Protocol takes `pipe:` for a different reason: it has exactly one
+peripheral, which the emulator launches.
