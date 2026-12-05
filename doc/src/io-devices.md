@@ -124,6 +124,14 @@ a [Transport](#transport-options), exchanging port/pin state via the
 full state dump so the peripheral starts with an accurate picture of every
 pin and control line.
 
+A single peripheral can instead be launched as a child process with the
+[VIA Exclusive Protocol](appendix-via-exclusive-protocol.md). Use it for any
+peripheral that uses the shift register, such as an SPI device: a whole byte
+moves in one message exchange, and a shift register read returns the byte the
+peripheral sent, even from firmware that waits a fixed number of cycles
+instead of checking the interrupt flag, provided the peripheral answers
+promptly.
+
 ### Configuration
 
 ```toml
@@ -134,13 +142,31 @@ transport = "unix:~/.emma/sock/via6522"
 protocol = "ascii"
 ```
 
-- `transport` (optional) — must be `tcp:` or `unix:`; `pipe:`/`pty:` are
-  rejected because the peer protocol tags messages per connected peripheral,
-  which only a multi-client transport supports.
-- `protocol` (optional, `"ascii"` or `"binary"`, default `"ascii"`) — wire
-  encoding for peer-protocol messages; see
-  [VIA Peer Protocol](appendix-via-protocol.md).
+- `protocol` (optional, `"ascii"`, `"binary"` or `"exclusive"`, default
+  `"ascii"`):
+  - `"ascii"` and `"binary"` choose the encoding of the
+    [VIA Peer Protocol](appendix-via-protocol.md), for any number of
+    peripherals.
+  - `"exclusive"` selects the
+    [VIA Exclusive Protocol](appendix-via-exclusive-protocol.md), for one
+    peripheral. Use it for a peripheral that uses the shift register.
+- `transport` (optional) — depends on `protocol`:
+  - with `"ascii"` or `"binary"`, it must be `tcp:` or `unix:`. `pipe:` and
+    `pty:` are rejected, because these protocols tag messages per connected
+    peripheral, which only a multi-client transport supports.
+  - with `"exclusive"`, it must be `pipe:`, and every other transport is
+    rejected.
 - `irq` (optional, default `1`).
+
+A VIA with a single shift register peripheral launched as a child process:
+
+```toml
+[[devices]]
+type = "via/6522"
+address = 0x6000
+protocol = "exclusive"
+transport = { pipe = { command = ["python3", "/path/to/spi_eeprom.py"] } }
+```
 
 ## R6551 Asynchronous Communication Adapter (`acia/6551`)
 
