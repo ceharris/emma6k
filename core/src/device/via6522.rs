@@ -70,6 +70,16 @@
 //! pipe closing, ends the session. The VIA doesn't echo back state the peer itself set, but still
 //! reports changes it makes in response, such as a CB2 handshake released by a CB1 edge.
 //!
+//! In the internal-clock shift register modes, a shift is one message, not sixteen CB1/CB2 edges:
+//! Shift Out (`101`, `110`) or Shift In (`001`, `010`), each answered by one Shift Reply, or a
+//! Shift Out (free-running) per rotation in mode `100`, which takes no reply. A shift completes,
+//! setting IFR2, once its hardware duration (16 cycles under PHI2, `16 * (N + 2)` under T2) has
+//! passed and its reply has arrived. An SR access that finds a shift's reply still due waits for
+//! it, with emulated time stopped, for up to 100 ms; on timeout the shift completes as "not
+//! driven", the error is reported as a device event, and the late reply is discarded. A shift-in
+//! that isn't driven reads the level CB2 holds in every bit. The external-clock modes still
+//! exchange CB1/CB2 edges.
+//!
 
 use super::protocol::manager::ProtocolManager;
 use super::protocol::via::{ViaProtocol, ViaProtocolMessage};
@@ -81,7 +91,7 @@ use crate::{
     ChannelRelay, LogCategory, LogLevel, LogSender, Transport, TransportError, TransportEvent,
     log_msg,
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 // --- IFR/IER bit masks ---
 const IRQ_CA2: u8 = 0x01;
@@ -119,6 +129,9 @@ const PCR_CB2_MASK: u8 = 0xE0;
 const T1_MODE_ONE_SHOT: u8 = 0x00; // reserved for explicit mode comparison
 const T1_MODE_FREE_RUN: u8 = 0x40;
 
+/// How long an SR access waits for the exclusive peer's Shift Reply before giving up.
+const SHIFT_REPLY_TIMEOUT: Duration = Duration::from_millis(100);
+
 /// The VIA's connection to its peripherals.
 enum Peer {
     /// No transport attached.
@@ -137,19 +150,23 @@ struct ExclusivePeer {
     decoder: Box<dyn ProtocolMessageDecoder<ViaProtocolMessage>>,
     /// True between the peer's Hello and its Goodbye (or the pipe closing).
     in_session: bool,
+    /// Late Shift Replies still owed for timed-out or abandoned shifts, to be dropped.
+    replies_to_discard: u32,
     /// Reused buffer for one encoded message.
     out: Vec<u8>,
 }
 
 impl ExclusivePeer {
     /// Sends `message` to the peer, in one `send_bytes` call so that it is never split, if
-    /// the peer is in session.
-    fn send(&mut self, message: &ViaProtocolMessage) {
+    /// the peer is in session. Returns whether it was sent.
+    fn send(&mut self, message: &ViaProtocolMessage) -> bool {
         if self.in_session {
             self.out.clear();
             self.encoder.encode(message, &mut self.out);
             // A full ring drops the whole message; the transport's reporter counts the drop.
-            self.transport.send_bytes(&self.out);
+            self.transport.send_bytes(&self.out)
+        } else {
+            false
         }
     }
 
@@ -164,6 +181,21 @@ impl ExclusivePeer {
         });
         messages
     }
+}
+
+/// A shift register byte exchange with the exclusive peer, in progress.
+#[derive(Debug, Clone, Copy)]
+struct PendingShift {
+    shifting_out: bool,
+    /// Mode `100`: completes without a reply or IFR2, and starts the next rotation.
+    free_running: bool,
+    /// Emulated cycles left before the hardware's shift duration has elapsed.
+    cycles_left: u32,
+    /// `None` while the reply is due; `Some(data)` once known (`Some(None)`: not driven).
+    reply: Option<Option<u8>>,
+    /// When `tick` first found the duration over and the reply still due; the reply timeout
+    /// runs from here, so firmware that polls IFR2 doesn't wait forever on a silent peer.
+    overdue_since: Option<Instant>,
 }
 
 /// WDC 65C22 Versatile Interface Adapter.
@@ -226,6 +258,10 @@ pub struct Via6522 {
     sr_t2_restart: bool,
     /// True if the clock source is external
     sr_external: bool,
+    /// The byte exchange in progress with an exclusive peer (internal-clock modes only).
+    shift: Option<PendingShift>,
+    /// How long an SR access waits for a Shift Reply; a field so tests can shorten it.
+    reply_timeout: Duration,
 
     // --- Control and interrupt registers ---
     /// Auxiliary control register.
@@ -282,6 +318,8 @@ impl Via6522 {
             sr_shifting_out: false,
             sr_t2_restart: false,
             sr_external: false,
+            shift: None,
+            reply_timeout: SHIFT_REPLY_TIMEOUT,
             acr: 0,
             pcr: 0,
             ifr: 0,
@@ -361,6 +399,7 @@ impl Via6522 {
             encoder: via::new_exclusive_encoder(),
             decoder: via::new_exclusive_decoder(),
             in_session: false,
+            replies_to_discard: 0,
             out: Vec::with_capacity(2),
         });
     }
@@ -454,7 +493,9 @@ impl Via6522 {
         match &mut self.peer {
             Peer::None => {}
             Peer::Multipoint(pm) => pm.send_to_all(&message),
-            Peer::Exclusive(peer) => peer.send(&message),
+            Peer::Exclusive(peer) => {
+                peer.send(&message);
+            }
         }
     }
 
@@ -519,11 +560,11 @@ impl Via6522 {
     /// check is a dynamic call, too costly for every half-cycle's poll.
     #[inline]
     fn check_peer_connected(&mut self) {
-        if let Peer::Exclusive(peer) = &mut self.peer
+        if let Peer::Exclusive(peer) = &self.peer
             && peer.in_session
             && !peer.transport.is_connected()
         {
-            peer.in_session = false;
+            self.end_session();
         }
     }
 
@@ -536,18 +577,56 @@ impl Via6522 {
     }
 
     /// Hello from the exclusive peer: starts a session, or restarts one, and sends the state.
+    ///
+    /// A shift still waiting for a reply completes as "not driven": a restarted peer never saw
+    /// its request.
     fn start_session(&mut self) {
         if let Some(peer) = self.exclusive_peer() {
             peer.in_session = true;
+            peer.replies_to_discard = 0;
+            self.abandon_shift_reply();
             let state = self.current_state();
             self.send_state_to_all(state);
         }
     }
 
-    /// Goodbye from the exclusive peer: ends the session.
+    /// Goodbye from the exclusive peer, or its pipe closing: ends the session. A shift still
+    /// waiting for a reply completes as "not driven".
     fn end_session(&mut self) {
         if let Some(peer) = self.exclusive_peer() {
             peer.in_session = false;
+            peer.replies_to_discard = 0;
+            self.abandon_shift_reply();
+        }
+    }
+
+    /// Treats the pending shift's reply, if still due, as "not driven".
+    fn abandon_shift_reply(&mut self) {
+        if let Some(shift) = &mut self.shift
+            && shift.reply.is_none()
+        {
+            shift.reply = Some(None);
+        }
+    }
+
+    /// Applies a Shift Reply from the exclusive peer.
+    fn apply_shift_reply(&mut self, data: Option<u8>) {
+        if let Some(peer) = self.exclusive_peer()
+            && peer.replies_to_discard > 0
+        {
+            peer.replies_to_discard -= 1;
+            return;
+        }
+        match &mut self.shift {
+            Some(shift) if shift.reply.is_none() => {
+                if shift.shifting_out && data.is_some() {
+                    shift.reply = Some(None);
+                    self.report_protocol_error("bus conflict: the peer drove a shift-out reply");
+                } else {
+                    shift.reply = Some(data);
+                }
+            }
+            _ => self.report_protocol_error("shift reply with no shift pending"),
         }
     }
 
@@ -894,10 +973,7 @@ impl Via6522 {
             // Only the exclusive decoder produces the session and shift messages.
             ViaProtocolMessage::Hello => self.start_session(),
             ViaProtocolMessage::Goodbye => self.end_session(),
-            ViaProtocolMessage::ShiftReply { .. } => {
-                // No shift ever waits for a reply yet: every reply is unexpected.
-                self.report_protocol_error("shift reply with no shift pending");
-            }
+            ViaProtocolMessage::ShiftReply { data } => self.apply_shift_reply(data),
             // VIA → peer messages, which the exclusive decoder never produces.
             ViaProtocolMessage::ShiftOut { .. }
             | ViaProtocolMessage::ShiftIn
@@ -1043,6 +1119,175 @@ impl Via6522 {
     }
 
     fn sr_start(&mut self) {
+        if self.protocol == ViaProtocol::Exclusive {
+            self.sr_start_exclusive();
+        } else {
+            self.sr_start_edges();
+        }
+    }
+
+    /// Starts a shift on an exclusive VIA. In the internal-clock modes the shift is one byte
+    /// exchange with the peer; the external-clock modes, and a VIA with no peer attached, use
+    /// the edge path for now.
+    fn sr_start_exclusive(&mut self) {
+        // Finish the previous shift first, whatever the mode is now, so that firmware that turns
+        // the SR off before collecting its last byte still gets it.
+        if self.shift.is_some() {
+            self.finish_shift_now();
+        }
+        let mode = self.sr_mode();
+        match mode {
+            SR_MODE_DISABLED => self.clear_ifr(IRQ_SR),
+            SR_MODE_IN_EXT | SR_MODE_OUT_EXT => self.sr_start_edges(),
+            _ => {
+                self.clear_ifr(IRQ_SR);
+                self.begin_exchange(mode);
+            }
+        }
+    }
+
+    /// Starts a byte exchange with the exclusive peer in internal-clock mode `mode`.
+    fn begin_exchange(&mut self, mode: u8) {
+        let cycles_left = if matches!(mode, SR_MODE_IN_PHI2 | SR_MODE_OUT_PHI2) {
+            16
+        } else {
+            16 * (self.t2_latch_lo as u32 + 2)
+        };
+        let free_running = mode == SR_MODE_OUT_FREE_T2;
+        let shifting_out = mode >= SR_MODE_OUT_FREE_T2;
+        self.cb1 = true;
+        let message = if free_running {
+            ViaProtocolMessage::ShiftOutFree { data: self.sr }
+        } else if shifting_out {
+            ViaProtocolMessage::ShiftOut { data: self.sr }
+        } else {
+            ViaProtocolMessage::ShiftIn
+        };
+        let sent = self
+            .exclusive_peer()
+            .is_some_and(|peer| peer.send(&message));
+        // Out of session, or with the pipe's ring full, no reply can come: not driven at once.
+        // Free-running rotations never take a reply.
+        let reply = if sent && !free_running {
+            None
+        } else {
+            Some(None)
+        };
+        self.shift = Some(PendingShift {
+            shifting_out,
+            free_running,
+            cycles_left,
+            reply,
+            overdue_since: None,
+        });
+    }
+
+    /// Counts down the pending exchange's duration, completing it once the duration has
+    /// elapsed and the reply is known. Out of line: `tick` only calls it while a shift is
+    /// pending.
+    #[inline(never)]
+    fn tick_shift(&mut self, cycles: u32) {
+        let Some(shift) = &mut self.shift else {
+            return;
+        };
+        shift.cycles_left = shift.cycles_left.saturating_sub(cycles);
+        if shift.cycles_left > 0 {
+            return;
+        }
+        if shift.reply.is_some() {
+            self.complete_shift(true);
+        } else {
+            let now = Instant::now();
+            let since = *shift.overdue_since.get_or_insert(now);
+            if now.duration_since(since) >= self.reply_timeout {
+                self.time_out_shift_reply();
+                self.complete_shift(true);
+            }
+        }
+    }
+
+    /// Completes the pending shift now, waiting for its reply if it is still due.
+    fn finish_shift_now(&mut self) {
+        if self.shift.is_some_and(|shift| shift.reply.is_none()) {
+            self.wait_for_shift_reply();
+        }
+        // The SR access that finished it starts the next shift itself.
+        self.complete_shift(false);
+    }
+
+    /// Completes the pending shift with its known reply. In free-running mode, `rotate` starts
+    /// the next rotation.
+    fn complete_shift(&mut self, rotate: bool) {
+        let Some(shift) = self.shift.take() else {
+            return;
+        };
+        if shift.shifting_out {
+            self.cb2 = self.sr & 1 != 0;
+        } else {
+            match shift.reply.flatten() {
+                Some(data) => {
+                    self.sr = data;
+                    self.cb2 = data & 1 != 0;
+                }
+                // Nothing drove the data line: every bit reads the level CB2 holds.
+                None => self.sr = if self.cb2 { 0xFF } else { 0x00 },
+            }
+        }
+        if shift.free_running {
+            // Free-running mode never sets IFR2; the next rotation starts at once.
+            if rotate && self.sr_mode() == SR_MODE_OUT_FREE_T2 {
+                self.begin_exchange(SR_MODE_OUT_FREE_T2);
+            }
+        } else {
+            self.set_ifr(IRQ_SR);
+        }
+    }
+
+    /// Waits, with emulated time stopped, until the pending shift's reply is known, applying
+    /// every message the peer sends meanwhile in order. Gives up after `reply_timeout`: the
+    /// error is reported, the shift completes as not driven, and the late reply is discarded.
+    #[inline(never)]
+    fn wait_for_shift_reply(&mut self) {
+        let deadline = Instant::now() + self.reply_timeout;
+        loop {
+            // A closed pipe ends the session, which completes the shift as not driven.
+            self.check_peer_connected();
+            if let Some(peer) = self.exclusive_peer()
+                && !peer.relay.is_empty()
+            {
+                let messages = peer.receive();
+                for message in messages {
+                    self.apply_message(message);
+                }
+            }
+            if !self.shift.is_some_and(|shift| shift.reply.is_none()) {
+                return;
+            }
+            if Instant::now() >= deadline {
+                self.time_out_shift_reply();
+                return;
+            }
+            std::thread::yield_now();
+        }
+    }
+
+    /// Gives up on the pending shift's reply: reports the timeout, treats the shift as not
+    /// driven, and arranges for the late reply to be discarded.
+    fn time_out_shift_reply(&mut self) {
+        self.abandon_shift_reply();
+        if let Some(peer) = self.exclusive_peer() {
+            peer.replies_to_discard += 1;
+        }
+        let message = format!(
+            "no shift reply within {} ms",
+            self.reply_timeout.as_millis()
+        );
+        self.report_protocol_error(&message);
+    }
+
+    /// Starts a shift on the edge path: the multipoint protocols, and an exclusive VIA's
+    /// external-clock modes.
+    fn sr_start_edges(&mut self) {
         self.clear_ifr(IRQ_SR);
         let mode = self.sr_mode();
         if mode != SR_MODE_DISABLED {
@@ -1425,13 +1670,23 @@ impl IoDevice for Via6522 {
                 self.tick_timers(1);
             }
         }
+        if self.shift.is_some() {
+            self.tick_shift(cycles);
+        }
     }
 
     fn reset(&mut self) {
         let address = self.address;
         let protocol = self.protocol;
+        // A pending shift is dropped; its reply, if still due, is discarded when it comes.
+        if self.shift.take().is_some_and(|shift| shift.reply.is_none())
+            && let Some(peer) = self.exclusive_peer()
+        {
+            peer.replies_to_discard += 1;
+        }
         let peer = std::mem::replace(&mut self.peer, Peer::None);
         let error_sender = self.error_sender.take();
+        let reply_timeout = self.reply_timeout;
         // state that must be preserved because it is under peripheral control
         let input_b = self.input_b;
         let input_a = self.input_a;
@@ -1452,6 +1707,7 @@ impl IoDevice for Via6522 {
         self.protocol = protocol;
         self.peer = peer;
         self.error_sender = error_sender;
+        self.reply_timeout = reply_timeout;
         self.log_sender = log_sender;
         // restore state under peripheral control
         self.input_b = input_b;
@@ -4425,5 +4681,398 @@ mod tests {
         f.receive(&[HELLO]);
         assert!(f.in_session());
         assert_eq!(f.take_sent(), ZERO_STATE);
+    }
+
+    // --- Exclusive peer: shift exchange ---
+
+    const SHIFT_OUT: u8 = 0b1110_0000;
+    const SHIFT_IN: u8 = 0b1110_0001;
+    const SHIFT_OUT_FREE: u8 = 0b1110_0010;
+    const REPLY_DRIVEN: u8 = 0b1110_1000;
+    const REPLY_NOT_DRIVEN: u8 = 0b1110_1001;
+
+    const SR: u16 = 0xC00A;
+    const ACR: u16 = 0xC00B;
+    const IFR: u16 = 0xC00D;
+
+    const ACR_IN_T2: u8 = 0x04;
+    const ACR_IN_PHI2: u8 = 0x08;
+    const ACR_FREE_T2: u8 = 0x10;
+    const ACR_OUT_T2: u8 = 0x14;
+    const ACR_OUT_PHI2: u8 = 0x18;
+    const ACR_OUT_EXT: u8 = 0x1C;
+
+    impl ExclusiveFixture {
+        /// A fixture whose peer has said Hello, with the state dump taken.
+        fn after_hello() -> Self {
+            let mut f = Self::new();
+            f.receive(&[HELLO]);
+            f.take_sent();
+            f
+        }
+
+        fn ticks(&mut self, n: u32) {
+            for _ in 0..n {
+                self.via.tick(1);
+            }
+        }
+
+        fn ifr2(&self) -> bool {
+            self.via.peek(IFR) & IRQ_SR != 0
+        }
+
+        /// Takes the next device event, which must be a protocol error, and returns its text.
+        fn protocol_error(&mut self) -> String {
+            match self.events.try_recv() {
+                Ok(DeviceEvent::TransportError {
+                    error: TransportError::Protocol(message),
+                    ..
+                }) => message,
+                other => panic!("expected a protocol error event, got {other:?}"),
+            }
+        }
+
+        fn no_events(&mut self) {
+            if let Ok(event) = self.events.try_recv() {
+                panic!("unexpected device event {event:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn exclusive_shift_out_sends_one_shift_out_and_no_edges() {
+        let mut f = ExclusiveFixture::after_hello();
+        f.via.write(ACR, ACR_OUT_PHI2);
+        f.via.write(SR, 0xA5);
+        assert_eq!(f.take_sent(), [SHIFT_OUT, 0xA5]);
+        f.receive(&[REPLY_NOT_DRIVEN]);
+        f.ticks(15);
+        assert!(f.ifr2());
+        assert!(f.take_sent().is_empty());
+        assert_eq!(f.via.peek(SR), 0xA5);
+        assert!(f.via.cb2, "CB2 holds the last bit shifted out");
+        f.no_events();
+    }
+
+    #[test]
+    fn exclusive_shift_in_loads_the_replied_byte() {
+        let mut f = ExclusiveFixture::after_hello();
+        f.via.write(ACR, ACR_IN_PHI2);
+        f.via.read(SR);
+        assert_eq!(f.take_sent(), [SHIFT_IN]);
+        f.receive(&[REPLY_DRIVEN, 0x5B]);
+        f.ticks(15);
+        assert!(f.ifr2());
+        assert_eq!(f.via.peek(SR), 0x5B);
+        assert!(f.via.cb2, "CB2 holds the last bit the peer drove");
+        f.no_events();
+    }
+
+    /// Starts a shift in `acr`'s mode with the reply already received, and checks IFR2 sets on
+    /// exactly the `duration`th cycle.
+    fn check_shift_duration(acr: u8, t2_latch_lo: u8, duration: u32) {
+        let mut f = ExclusiveFixture::after_hello();
+        f.via.write(0xC008, t2_latch_lo);
+        f.via.write(ACR, acr);
+        f.via.write(SR, 0x3C);
+        f.feed(&[REPLY_NOT_DRIVEN]);
+        f.ticks(duration - 1);
+        assert!(
+            !f.ifr2(),
+            "ACR {acr:#04x}: IFR2 set before {duration} cycles"
+        );
+        f.ticks(1);
+        assert!(
+            f.ifr2(),
+            "ACR {acr:#04x}: IFR2 not set after {duration} cycles"
+        );
+    }
+
+    #[test]
+    fn exclusive_shift_takes_the_hardware_duration() {
+        check_shift_duration(ACR_OUT_PHI2, 7, 16);
+        check_shift_duration(ACR_IN_PHI2, 7, 16);
+        check_shift_duration(ACR_OUT_T2, 3, 16 * 5);
+        check_shift_duration(ACR_IN_T2, 0, 16 * 2);
+    }
+
+    #[test]
+    fn exclusive_shift_waits_for_a_due_reply_before_ifr2() {
+        let mut f = ExclusiveFixture::after_hello();
+        f.via.write(ACR, ACR_IN_PHI2);
+        f.via.read(SR);
+        f.ticks(40);
+        assert!(!f.ifr2());
+        f.receive(&[REPLY_DRIVEN, 0x81]);
+        assert!(f.ifr2());
+        assert_eq!(f.via.peek(SR), 0x81);
+    }
+
+    #[test]
+    fn exclusive_not_driven_reply_loads_the_held_cb2_level() {
+        for (cb2_state, expected) in [(0b1101_0101, 0xFF), (0b1100_0101, 0x00)] {
+            let mut f = ExclusiveFixture::after_hello();
+            f.via.write(ACR, ACR_IN_PHI2);
+            f.receive(&[cb2_state]); // Set or Reset Ctrl B: CB2
+            f.via.read(SR);
+            f.receive(&[REPLY_NOT_DRIVEN]);
+            f.ticks(15);
+            assert!(f.ifr2());
+            assert_eq!(f.via.peek(SR), expected);
+        }
+    }
+
+    #[test]
+    fn exclusive_shift_without_a_session_completes_as_not_driven() {
+        let mut f = ExclusiveFixture::new();
+        f.via.write(ACR, ACR_IN_PHI2);
+        f.receive(&[0b1101_0101]); // Set Ctrl B: CB2
+        f.via.read(SR);
+        f.ticks(16);
+        assert!(f.ifr2());
+        assert_eq!(f.via.peek(SR), 0xFF);
+        assert!(f.take_sent().is_empty());
+        f.no_events();
+    }
+
+    #[test]
+    fn exclusive_sr_read_waits_for_a_reply_still_in_flight() {
+        let mut f = ExclusiveFixture::after_hello();
+        f.via.write(ACR, ACR_IN_PHI2);
+        f.via.read(SR);
+        f.ticks(16);
+        assert!(!f.ifr2());
+        // Firmware that waits a fixed number of cycles reads the SR now; the reply is late.
+        let tx = f.tx.clone();
+        let peer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(5));
+            tx.send(REPLY_DRIVEN).unwrap();
+            tx.send(0x6D).unwrap();
+        });
+        assert_eq!(f.via.read(SR), 0x6D);
+        peer.join().unwrap();
+        // The read started the next shift-in.
+        assert_eq!(f.take_sent(), [SHIFT_IN, SHIFT_IN]);
+        f.no_events();
+    }
+
+    #[test]
+    fn exclusive_sr_access_before_the_duration_completes_the_pending_shift() {
+        let mut f = ExclusiveFixture::after_hello();
+        f.via.write(ACR, ACR_IN_PHI2);
+        f.via.read(SR);
+        f.receive(&[REPLY_DRIVEN, 0x42]);
+        f.ticks(2);
+        assert_eq!(f.via.read(SR), 0x42);
+        // The access cleared IFR2 for the shift it started.
+        assert!(!f.ifr2());
+        f.no_events();
+    }
+
+    #[test]
+    fn exclusive_sr_access_completes_a_shift_even_with_the_sr_turned_off() {
+        let mut f = ExclusiveFixture::after_hello();
+        f.via.write(ACR, ACR_IN_PHI2);
+        f.via.read(SR);
+        f.receive(&[REPLY_DRIVEN, 0x99]);
+        f.via.write(ACR, 0x00);
+        assert_eq!(f.via.read(SR), 0x99);
+        assert_eq!(f.take_sent(), [SHIFT_IN]);
+    }
+
+    #[test]
+    fn exclusive_missing_reply_times_out_and_the_late_reply_is_discarded() {
+        let mut f = ExclusiveFixture::after_hello();
+        f.via.reply_timeout = Duration::from_millis(5);
+        f.via.write(ACR, ACR_IN_PHI2);
+        f.via.read(SR);
+        let start = Instant::now();
+        // CB2 is low, so not driven reads 0x00. The read starts another shift-in.
+        assert_eq!(f.via.read(SR), 0x00);
+        assert!(start.elapsed() >= Duration::from_millis(5));
+        assert!(f.protocol_error().contains("no shift reply within 5 ms"));
+        // The late reply is dropped; the next one answers the new shift.
+        f.receive(&[REPLY_DRIVEN, 0x11, REPLY_DRIVEN, 0x22]);
+        f.ticks(15);
+        assert!(f.ifr2());
+        assert_eq!(f.via.peek(SR), 0x22);
+        f.no_events();
+    }
+
+    #[test]
+    fn exclusive_missing_reply_times_out_for_firmware_polling_ifr2() {
+        let mut f = ExclusiveFixture::after_hello();
+        f.via.reply_timeout = Duration::from_millis(5);
+        f.via.write(ACR, ACR_IN_PHI2);
+        f.via.read(SR);
+        f.ticks(16);
+        std::thread::sleep(Duration::from_millis(10));
+        f.ticks(1);
+        assert!(f.ifr2());
+        assert_eq!(f.via.peek(SR), 0x00);
+        assert!(f.protocol_error().contains("no shift reply"));
+        // The late reply is discarded, not reported.
+        f.receive(&[REPLY_DRIVEN, 0x11]);
+        f.no_events();
+    }
+
+    #[test]
+    fn exclusive_goodbye_completes_a_pending_shift_as_not_driven() {
+        let mut f = ExclusiveFixture::after_hello();
+        f.via.write(ACR, ACR_IN_PHI2);
+        f.via.read(SR);
+        f.receive(&[GOODBYE]);
+        f.ticks(15);
+        assert!(f.ifr2());
+        assert_eq!(f.via.peek(SR), 0x00);
+        f.no_events();
+    }
+
+    #[test]
+    fn exclusive_closed_pipe_ends_the_wait_at_once() {
+        let mut f = ExclusiveFixture::after_hello();
+        f.via.write(ACR, ACR_IN_PHI2);
+        f.via.read(SR);
+        f.connected.store(false, Ordering::Release);
+        let start = Instant::now();
+        assert_eq!(f.via.read(SR), 0x00);
+        assert!(start.elapsed() < Duration::from_millis(50));
+        f.no_events();
+    }
+
+    #[test]
+    fn exclusive_hello_completes_a_pending_shift_as_not_driven() {
+        let mut f = ExclusiveFixture::after_hello();
+        f.via.write(ACR, ACR_IN_PHI2);
+        f.via.read(SR);
+        f.receive(&[HELLO]);
+        f.ticks(15);
+        assert!(f.ifr2());
+        assert_eq!(f.via.peek(SR), 0x00);
+        // A reply to the abandoned request is unexpected in the new session.
+        f.receive(&[REPLY_NOT_DRIVEN]);
+        assert!(f.protocol_error().contains("no shift pending"));
+    }
+
+    #[test]
+    fn exclusive_reset_discards_the_reply_of_a_dropped_shift() {
+        let mut f = ExclusiveFixture::after_hello();
+        f.via.write(ACR, ACR_IN_PHI2);
+        f.via.read(SR);
+        f.via.reset();
+        f.take_sent();
+        f.via.write(ACR, ACR_IN_PHI2);
+        f.via.read(SR);
+        f.receive(&[REPLY_DRIVEN, 0x11, REPLY_DRIVEN, 0x33]);
+        f.ticks(15);
+        assert_eq!(f.via.peek(SR), 0x33);
+        f.no_events();
+    }
+
+    #[test]
+    fn exclusive_driven_reply_to_a_shift_out_is_a_bus_conflict() {
+        let mut f = ExclusiveFixture::after_hello();
+        f.via.write(ACR, ACR_OUT_PHI2);
+        f.via.write(SR, 0x0F);
+        f.receive(&[REPLY_DRIVEN, 0xF0]);
+        assert!(f.protocol_error().contains("bus conflict"));
+        f.ticks(15);
+        assert!(f.ifr2());
+        assert_eq!(f.via.peek(SR), 0x0F);
+    }
+
+    #[test]
+    fn exclusive_free_running_rotates_without_replies_or_ifr2() {
+        let mut f = ExclusiveFixture::after_hello();
+        f.via.write(0xC008, 2); // T2 latch low: N = 2, so 64 cycles per rotation
+        f.via.write(ACR, ACR_FREE_T2);
+        f.via.write(SR, 0x81);
+        assert_eq!(f.take_sent(), [SHIFT_OUT_FREE, 0x81]);
+        for _ in 0..3 {
+            f.ticks(63);
+            assert!(f.take_sent().is_empty());
+            f.ticks(1);
+            assert_eq!(f.take_sent(), [SHIFT_OUT_FREE, 0x81]);
+        }
+        assert!(!f.ifr2());
+        // An SR write starts a fresh rotation with the new byte, without a duplicate.
+        f.via.write(SR, 0x7E);
+        assert_eq!(f.take_sent(), [SHIFT_OUT_FREE, 0x7E]);
+        // Leaving the mode stops the rotations.
+        f.via.write(ACR, 0x00);
+        f.ticks(200);
+        assert!(f.take_sent().is_empty());
+        f.no_events();
+    }
+
+    #[test]
+    fn exclusive_external_clock_modes_use_edges() {
+        let mut f = ExclusiveFixture::after_hello();
+        f.via.write(ACR, ACR_OUT_EXT);
+        f.via.write(SR, 0x80);
+        assert!(f.take_sent().is_empty());
+        // The peer clocks CB1; the first falling edge puts bit 7 on CB2.
+        f.receive(&[0b1100_0110]); // Reset Ctrl B: CB1
+        assert_eq!(f.take_sent(), [0b1101_0101]); // Set Ctrl B: CB2
+    }
+
+    /// Records whether every `send_bytes` call succeeded.
+    struct CheckingTransport {
+        inner: Box<dyn Transport>,
+        failures: Arc<Mutex<u32>>,
+    }
+
+    impl Transport for CheckingTransport {
+        fn send(&mut self, byte: u8) {
+            self.inner.send(byte);
+        }
+
+        fn send_bytes(&mut self, bytes: &[u8]) -> bool {
+            let sent = self.inner.send_bytes(bytes);
+            if !sent {
+                *self.failures.lock().unwrap() += 1;
+            }
+            sent
+        }
+
+        fn is_connected(&self) -> bool {
+            self.inner.is_connected()
+        }
+
+        fn shutdown(&mut self) {
+            self.inner.shutdown();
+        }
+    }
+
+    #[tokio::test]
+    async fn exclusive_state_dump_and_shift_out_fit_the_pipe_ring() {
+        let (transport, _pipe_relay) = crate::transport::PipeTransport::spawn(
+            &["cat".to_string()],
+            crate::TransportReporter::pending(None),
+            |_| {},
+        )
+        .await
+        .unwrap();
+        let failures = Arc::new(Mutex::new(0));
+        let (tx, rx) = unbounded();
+        let mut via = Via6522::new(DEVICE_NAME).with_address(0xC000);
+        via.attach_exclusive_transport(
+            Box::new(CheckingTransport {
+                inner: Box::new(transport),
+                failures: Arc::clone(&failures),
+            }),
+            ChannelRelay::spawn(rx, 256),
+        );
+        via.write(ACR, ACR_OUT_PHI2);
+        tx.send(HELLO).unwrap();
+        wait_until(
+            || matches!(&via.peer, Peer::Exclusive(peer) if !peer.relay.is_empty()),
+            "relay did not buffer Hello in time",
+        );
+        via.tick(1); // the state dump
+        via.write(SR, 0x55); // a Shift Out straight after it
+        assert!(matches!(&via.peer, Peer::Exclusive(peer) if peer.in_session));
+        assert_eq!(*failures.lock().unwrap(), 0);
+        via.shutdown();
     }
 }

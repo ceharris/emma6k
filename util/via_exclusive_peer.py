@@ -10,13 +10,25 @@ Configure the VIA to launch it over a pipe:
     transport = { pipe = { command = ["python3", "util/via_exclusive_peer.py"] } }
 
 It sends Hello on start, then logs every message the VIA sends to stderr, which the
-emulator inherits. It never drives the VIA's pins. It doesn't answer shifts yet.
+emulator inherits. It never drives the VIA's pins. It answers each Shift Out with "not
+driven", and each Shift In with the last byte the VIA shifted out to it (0x00 if none), so a
+byte shifted out reads back in. Free-running Shift Outs take no reply.
+
+    --delay-ms N   hold each reply back N ms, to exercise the VIA's wait (it gives up after
+                   100 ms, logs an error, and discards the late reply)
 """
 
+import argparse
 import os
 import sys
+import time
 
 HELLO = 0b1111_0001
+SHIFT_OUT = 0b1110_0000
+SHIFT_IN = 0b1110_0001
+SHIFT_OUT_FREE = 0b1110_0010
+REPLY_DRIVEN = 0b1110_1000
+REPLY_NOT_DRIVEN = 0b1110_1001
 
 # Message types that carry a data byte after the type byte.
 TWO_BYTE_TYPES = {0b1000, 0b1010, 0b1011}
@@ -66,11 +78,27 @@ def needs_data(byte: int) -> bool:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Scripted exclusive-protocol VIA peer.")
+    parser.add_argument("--delay-ms", type=float, default=0.0,
+                        help="hold each shift reply back this many milliseconds")
+    args = parser.parse_args()
+
     out = sys.stdout.buffer
-    out.write(bytes([HELLO]))
-    out.flush()
+
+    def send(data: bytes) -> None:
+        out.write(data)
+        out.flush()
+
+    def reply(data: bytes, text: str) -> None:
+        if args.delay_ms > 0:
+            time.sleep(args.delay_ms / 1000.0)
+        send(data)
+        log(f"  replied {text}")
+
+    send(bytes([HELLO]))
     log("sent Hello")
 
+    last_shifted_out: int | None = None
     stdin = sys.stdin.fileno()
     pending: int | None = None
     while True:
@@ -81,6 +109,11 @@ def main() -> None:
         for byte in chunk:
             if pending is not None:
                 log(describe(pending, byte))
+                if pending == SHIFT_OUT:
+                    last_shifted_out = byte
+                    reply(bytes([REPLY_NOT_DRIVEN]), "not driven")
+                elif pending == SHIFT_OUT_FREE:
+                    last_shifted_out = byte
                 pending = None
             elif byte & 0x80 == 0:
                 log(f"stray data byte {byte:#04x}")
@@ -88,6 +121,9 @@ def main() -> None:
                 pending = byte
             else:
                 log(describe(byte, None))
+                if byte == SHIFT_IN:
+                    data = last_shifted_out if last_shifted_out is not None else 0x00
+                    reply(bytes([REPLY_DRIVEN, data]), f"driven {data:#04x}")
 
 
 if __name__ == "__main__":
@@ -95,3 +131,8 @@ if __name__ == "__main__":
         main()
     except KeyboardInterrupt:
         pass
+    except BrokenPipeError:
+        # The emulator exited while a reply was held back. Point stdout at /dev/null so the
+        # interpreter's final flush doesn't complain too.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        log("the VIA closed the pipe")
