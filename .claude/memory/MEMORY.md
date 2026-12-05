@@ -8,7 +8,7 @@ One line per memory file in this directory. See CLAUDE.md's "Agent memory" secti
 - [VIA exclusive protocol](via-exclusive-protocol.md) — #699 plan in plan/via-exclusive-protocol-plan.md (4 units; Unit 1 codec merged #701, Unit 2 session merged #702, Unit 3 shift exchange in review; keep `poll_transports` inline-small); pipe-only, SR access waits for the reply (100 ms timeout); #700 is the existing SR timing bug
 - [emma09 mutation testing](emma09-mutation-testing.md) — ran 2026-11-28: 178 missed → 86, all equivalent (`|`→`^` on disjoint bits); no CPU bugs; set TMPDIR on disk (tmpfs /tmp)
 - [macOS port effort](macos-port-effort.md) — plan/macos-port-plan.md (#663); Unit 1 (SDL2 use-pkgconfig, cfg the 4 window_for_events clones, commit macOS-schema.json, install.md macOS) exact steps; run on the Mac; ask priority vs multi-CPU
-- [Open issues](open-issues.md) — #646 epic (ask before closing) + follow-ons #656–659; frontend test coverage #559/#560; #667 unmapped writes are silent
+- [Open issues](open-issues.md) — #646 epic (ask before closing) + follow-ons #656–659; frontend test coverage #559/#560; #667 unmapped writes are silent; #704 pipe shutdown logged as error
 
 ## Workflow
 - [Git workflow](git-workflow.md) — branch → verify → commit → PR with UAT steps + `Closes #n` → wait for human review; memory with no PR to ride in goes straight to main (commit + push, no PR); "prepare memory" means memory only

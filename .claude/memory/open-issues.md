@@ -20,5 +20,7 @@ Checked 2026-11-26; still open:
 
 - **#688, 6502 assembler error for WDC-only instructions** (filed 2026-11-28). Under the 65C02, `STP`, `WAI`, `RMBn`/`SMBn`/`BBRn`/`BBSn` report "addressing mode not supported by …"; the proposal is to say the instruction needs `.setcpu "wdc65c02"` when only the WDC table has the mnemonic. Pre-existing, so it stayed out of step 3 Unit 4 (#687).
 
+- **#704, pipe transport logs "transport shut down" as an Error at exit** (filed 2026-12-05). When the emulator exits while a `pipe:` child is still running, `pipe.rs`'s I/O task breaks on `shutdown_rx` with an `Interrupted` error and still calls `on_exit`, which `pipe_exit_reporter` turns into a `TransportError::Io` event. Whether it appears depends on timing. Found in the VIA exclusive Unit 3 end-to-end run with `--delay-ms`. It's not a VIA bug; don't chase it in VIA work.
+
 **Why:** several older notes said to "ask before closing" issues that turned out to be closed already. This list holds only what was actually open on 2026-11-26.
 **How to apply:** re-check an issue's state before acting on it. Don't close an epic without asking.
