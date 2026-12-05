@@ -234,7 +234,8 @@ debugger/
 `util/via_sr_peripheral.py` is a standalone Python script that emulates a VIA shift-register
 peripheral over a transport, useful for manually exercising `Via6522`'s shift-register modes.
 `util/via_exclusive_peer.py` is a scripted peer for a VIA using the `exclusive` protocol, launched
-over a `pipe:` transport; it sends Hello and logs every message the VIA sends to stderr.
+over a `pipe:` transport: it sends Hello, logs every message the VIA sends to stderr, answers
+shifts (a Shift In gets back the last byte shifted out), and `--delay-ms` holds replies back.
 
 ---
 
