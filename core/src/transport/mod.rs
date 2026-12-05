@@ -66,6 +66,9 @@ pub enum TransportError {
     /// The send channel is full (non-blocking send failed).
     #[error("send buffer full")]
     Full,
+    /// The peer broke the device's peer protocol, for example by not answering a request.
+    #[error("protocol error: {0}")]
+    Protocol(String),
 }
 
 /// Bundles the callbacks a transport needs at construction time: error
