@@ -1,77 +1,100 @@
 # For Contributors
 
-Emma6k is written in Rust (2024 edition), as a Cargo workspace. Crates that
-aren't specific to the 65C02 use the `emma6k-` prefix; the 65C02 emulator crate
-keeps the `emma65` name. The root
-crate (`emma65`) is a library; the
-`emma6k` package in `cli/` holds the command-line emulator (`emma6k`, with
-its `emma65` and `emma09` wrappers) and `emma6k-tracer`, and three further workspace members — `debugger/src-tauri`
-(`emma6k-debugger`), `display` (`emma6k-display`), and `led-matrix`
-(`emma6k-led-matrix`) — are thin front ends built on that library. Its
-central public module is `emulator`, which implements everything those front
-ends are built on: a 65C02 CPU model, a configurable memory bus, a library of
-memory-mapped I/O devices, and the pluggable transports that connect those
-devices to the outside world. The sections below describe how those pieces
-fit together internally, for a contributor adding a new device or working on
-the emulator core itself; see [The Emulator Core](the-emulator-core.md) for a
-feature-level tour of the same territory. For full type- and function-level
-detail, see the generated
-[API documentation](https://ceharris.github.io/emma6k/api/emma65/).
+Emma6k is written in Rust (2024 edition), as a Cargo workspace. Three library
+crates make up the emulator:
+
+| Crate | Directory | Contents |
+|---|---|---|
+| `emma6k-core` | `core/` | Everything that doesn't depend on the CPU: the bus, devices, transports, configuration, execution control, trace format, watchpoints, and the shared part of the assembler |
+| `emma65` | the repository root | The 65C02 |
+| `emma09` | `emma09/` | The Motorola 6809 |
+
+The programs are front ends built on those libraries:
+
+| Crate | Directory | Contents |
+|---|---|---|
+| `emma6k` | `cli/` | The command-line emulator (`emma6k`, with its `emma65` and `emma09` wrappers) and `emma6k-tracer` |
+| `emma6k-debugger` | `debugger/src-tauri/` | The debugger |
+| `emma6k-display`, `emma6k-led-matrix`, `emma6k-lcd-display` | `display/`, `led-matrix/`, `lcd-display/` | The SDL2 peripherals |
+
+A ninth crate, `emma6k-build-info`, is a build-time helper that supplies
+version information to the programs. Crates that aren't specific to one CPU
+use the `emma6k-` prefix. The three library crates and `emma6k` share a
+version number and are released together.
+
+The sections below describe how those pieces fit together internally, for a
+contributor adding a new device or working on the emulator core itself; see
+[The Emulator Core](the-emulator-core.md) for a feature-level tour of the same
+territory. For full type- and function-level detail, see the generated API
+documentation for [`emma6k_core`](https://ceharris.github.io/emma6k/api/emma6k_core/),
+[`emma65`](https://ceharris.github.io/emma6k/api/emma65/) and
+[`emma09`](https://ceharris.github.io/emma6k/api/emma09/).
+
+`emma65` re-exports the whole core as `emma65::emulator`, so code using
+`emma65` reaches both through one path. Paths in this chapter that start with
+`emulator::` use that re-export. From `emma09`, or in code that should work
+with either CPU, name `emma6k_core` directly instead: `emulator::bus` is
+`emma6k_core::bus`, and so on.
 
 ## CPU
 
-`mos6502::cpu::Cpu` (also reachable as `emulator::cpu::Cpu`) is built with
-`Cpu::builder(variant)`, which takes a
-`CpuVariant` (`Cmos65C02` or `Wdc65C02`), a `ClockSpeed`, and a `Bus`, and
-owns the `Registers`, the interrupt-priority logic, and the fetch/decode/
-execute loop. `cpu::opcodes::decode_table()` builds a fixed `[DecodedOp; 256]`
-lookup table once, keyed by opcode byte — decoding an instruction is an array
-index, not a match statement, keeping `Cpu::step()` cheap enough to run
-unthrottled at full host speed. Every effective-address computation and ALU
-operation lives behind that same table entry's `AddressingMode` and
-`Mnemonic`, so adding an instruction is a matter of extending the table and
-`execute()`'s corresponding match arm — variant gating (which opcodes exist
-on CMOS vs. WDC 65C02) is a property of the table itself, checked once at
-decode time rather than scattered through execution.
+The core never refers to a particular CPU, and the compiler enforces that,
+since `emma6k-core` doesn't depend on either CPU crate. A CPU implements the
+core's `Processor` trait and embeds a `MachineState`, which holds everything
+the CPU doesn't own itself: the bus, interrupt controller, watch evaluator,
+breakpoints, clock speed, and cycle count. Everything in `exec` is generic
+over `Processor`, and its run loop is compiled separately for each CPU, so
+`step()` remains a direct call with no dynamic dispatch on the hot path.
 
-`Cpu::step()` runs a fixed sequence every instruction: service a pending
-RESET, then NMI, then a recognized IRQ (in that priority order) if one is
-pending; otherwise fetch, decode, and execute one instruction. After the
-instruction (or the STP/WAI idle case) it calls `bus.tick_devices(cycles)`
-with the exact cycle count that instruction took, then polls
-`bus.device_interrupt_states()` to refresh the interrupt controller. This is
-the mechanism that keeps every device's timers and interrupt lines
-synchronized with CPU time without per-cycle callbacks — see
-[Device Interfacing](#device-interfacing) below for the device side of that
-same contract. `exec::run()`/`run_from()` drive this loop on a background
-thread (throttled to a target `ClockSpeed` by batching cycle-vs-wall-time
-comparisons over ~1,000 instructions), exposing a `RunHandle`/`RunStopper`
-for control and a `CpuLiveSnapshot` read without pausing the CPU;
-`step_into()`, `step_over_subroutine()`, `step_over_breakpoint()`, and
-`step_return()` build the debugger's single-step commands on top of the same
-`step()` primitive.
+`step()` runs a fixed sequence on every CPU: check breakpoints and
+watchpoints, then service a pending reset or the highest-priority unmasked
+interrupt if there is one, and otherwise fetch, decode, and execute one
+instruction. Afterward it passes the exact cycle count to
+`MachineState::finish_cycle()`, which ticks every device by that many cycles
+and then polls their interrupt states to refresh the interrupt controller.
+While the CPU is waiting or stopped, `MachineState::tick_idle()` does the same
+one cycle at a time. This is the mechanism that keeps every device's timers
+and interrupt lines synchronized with CPU time without per-cycle callbacks —
+see [Device Interfacing](#device-interfacing) below for the device side of
+that same contract.
 
-The emulator is split into a CPU-neutral core and the 6502 itself, so that
-other CPUs can be added alongside it. The core is its own crate,
-`emma6k-core` (in `core/`), which never refers to any particular CPU; the
-compiler enforces that. The `emma65` crate holds the 6502 (in its `mos6502`
-module) and re-exports the whole core under `emma65::emulator`, so code using
-`emma65` reaches both through one path. A CPU implements the
-`emulator::Processor` trait and embeds an `emulator::MachineState`, which holds everything the CPU doesn't own itself:
-the bus, interrupt controller, watch evaluator, breakpoints, clock speed, and
-cycle count. Everything in `exec` is generic over `Processor`, and its run
-loop is compiled separately for each CPU, so `step()` remains a direct call
-with no dynamic dispatch on the hot path. The 6502's own pieces (the
-instruction set and decoder, the binary trace format, the assembler and
-disassembler, the `cpu-variant` configuration setting, and the bundled
-starter templates, whose ROMs are 6502 programs) all live under `mos6502`.
-The two crates are versioned and released together.
+`exec::run()`/`run_from()` drive this loop on a background thread (throttled
+to a target `ClockSpeed` by batching cycle-vs-wall-time comparisons over
+~1,000 instructions), exposing a `RunHandle`/`RunStopper` for control and a
+`CpuLiveSnapshot` read without pausing the CPU; `step_into()`,
+`step_over_subroutine()`, `step_over_breakpoint()`, and `step_return()` build
+the debugger's single-step commands on top of the same `step()` primitive.
 
-A second CPU, the Motorola 6809, is being added in its own crate, `emma09`,
-built on `emma6k-core` alone. Its instruction set, interrupts and
-configuration are in place, and it passes W. Schwotzer's MC6809 CPU test
-suite. It runs from the command line (`emma09`, or `emma6k` with
-`cpu-variant = "6809"`) and in the debugger, including its Assembler panel.
+Each CPU crate supplies its own registers, instruction decoder, trace record,
+assembler and disassembler, `Config`, and starter templates.
+
+### The 65C02
+
+The 65C02 lives in `emma65`'s `mos6502` module. `mos6502::cpu::Cpu` (also
+reachable as `emulator::cpu::Cpu`) is built with `Cpu::builder(variant)`,
+which takes a `CpuVariant` (`Cmos65C02` or `Wdc65C02`), a `ClockSpeed`, and a
+`Bus`. `cpu::opcodes::decode_table()` builds a fixed `[DecodedOp; 256]` lookup
+table once, keyed by opcode byte — decoding an instruction is an array index,
+not a match statement, keeping `step()` cheap enough to run unthrottled at
+full host speed. Every effective-address computation and ALU operation lives
+behind that same table entry's `AddressingMode` and `Mnemonic`, so adding an
+instruction is a matter of extending the table and `execute()`'s corresponding
+match arm — variant gating (which opcodes exist on CMOS vs. WDC 65C02) is a
+property of the table itself, checked once at decode time rather than
+scattered through execution.
+
+### The 6809
+
+The 6809 is the `emma09` crate, built only on `emma6k-core`'s public API.
+`emma09::cpu::Cpu` is built with `Cpu::builder()`. Its decoder works the same
+way, with three 256-entry tables built at compile time: one for unprefixed
+opcodes, and one each for the opcodes that follow a `$10` or `$11` prefix
+byte. Each entry gives the mnemonic, addressing mode and base cycle count.
+Indexed addressing adds the postbyte's extra cycles, computed in
+`cpu::indexed`. `emma09::device_registry()` supplies the built-in devices
+without `pic/finch`, which depends on the 65C02's IRQ vector.
+
+`emma09` is the example to follow when adding another CPU family.
 
 ## Bus
 
@@ -102,8 +125,8 @@ watchpoints, and the disassembler rather than a real CPU access. Everything
 else — `tick(cycles)`, `irq_active()`, `take_nmi()`, `reset()`, `patch()`,
 `shutdown()`, `claims()` — defaults to a no-op and is opted into only as a
 device actually needs it; `tick()` and the two interrupt hooks are the ones
-built-in devices rely on most, since they're what `Cpu::step()` calls into
-after every instruction (see [CPU](#cpu) above). A device signals NMI by
+built-in devices rely on most, since they're what the CPU's `step()` calls
+into after every instruction (see [CPU](#cpu) above). A device signals NMI by
 setting its own internal pending flag on the triggering event and reporting
 it once, from `take_nmi()`; it never calls anything on itself to raise an
 interrupt directly. Device *construction* is a separate concern from the
@@ -153,44 +176,39 @@ same libraries.
 
 ## Other Public Modules
 
-Beyond `emulator` and `mos6502`, the `emma65` crate exposes the `watch`
-module (from `emma6k-core`), plus
-the 6502's assembler and disassembler at the top level (`emma65::assembler`
-and `emma65::disassembler` are re-exports of `mos6502::assembler` and
-`mos6502::disassembler`):
+Each CPU crate has an `assembler` and a `disassembler` module, and the
+watchpoint pipeline is shared. `emma65::assembler`, `emma65::disassembler` and
+`emma65::watch` are re-exports of `mos6502::assembler`,
+`mos6502::disassembler` and `emma6k_core::watch`:
 
-- **`assembler`** — assembles 6502 assembly source into one or more
-  `.org`-delimited output segments plus a symbol table, via `assemble(source)`
-  (`src/mos6502/assembler/`). Directives are `.org`, `.byte` (including string-literal
-  operands), `.word`, `.res`, and `.setcpu`; symbols are defined via
-  `FOO = expr`, `FOO .equ expr`, or a label on an instruction
-  (`my_routine:  LDA #$55`). Expressions support arithmetic, logical,
-  bitwise, and shift operators over symbols and literals, `*` for the
-  current line's address, plus the classic
-  6502-assembler `<`/`>` unary LSB/MSB extractors (e.g. `LDA #<label`);
-  multi-pass resolution handles forward references and picks the zero-page
-  addressing mode once an operand's value is known. Output segments are
+- **`assembler`** — assembles source into one or more `.org`-delimited output
+  segments plus a symbol table, via `assemble(source)`. Output segments are
   ready to load into emulator memory (e.g. via `Bus::patch`) or round-trip
   through the disassembler for verification. Everything but the instruction
-  set is shared with other CPUs in `emma6k-core`'s `asm` module: the scanner,
-  expressions, the statement grammar with the `.org`/`.byte`/`.word`/`.res`
-  directives, and the multi-pass driver. The 6502 plugs in as an
-  `asm::Target`, which parses its mnemonics and operands, handles `.setcpu`,
-  encodes each instruction, and stores `.word` low byte first.
-  `emma09::assembler` is the 6809's target: Motorola syntax (what the 6809
-  disassembler writes), the operand rules of the ca69 assembler, the
-  Motorola directive spellings (`ORG`, `FCB`, `FCC`, `FDB`, `RMB`,
-  `NAME EQU expr`) through `Target::directive_alias`, `SETDP` for the
-  assumed direct page, and `.word`/`FDB` high byte first. Its tests
-  assemble ca69's golden encoding tables (`emma09/src/assembler/golden/`)
-  and the disassembler's every-opcode table back to their bytes.
+  set is shared, in `emma6k-core`'s `asm` module: the scanner, the statement
+  grammar with the `.org`/`.byte`/`.word`/`.res` directives, symbols
+  (`FOO = expr`, `FOO .equ expr`, or a label on an instruction), expressions
+  (arithmetic, logical, bitwise, and shift operators over symbols and
+  literals, the unary `<`/`>` LSB/MSB extractors, and `*` for the current
+  line's address), and the multi-pass driver that resolves forward
+  references. Each CPU plugs in as an `asm::Target`, which parses its
+  mnemonics and operands and encodes each instruction:
+  - The 65C02's target (`src/mos6502/assembler/`) adds `.setcpu`,
+    picks the zero-page addressing mode once an operand's value is known, and
+    stores `.word` low byte first.
+  - The 6809's target (`emma09/src/assembler/`) takes Motorola syntax (what
+    the 6809 disassembler writes) and the operand rules of the ca69 assembler.
+    It adds the Motorola directive spellings (`ORG`, `FCB`, `FCC`, `FDB`,
+    `RMB`, `NAME EQU expr`) and `SETDP` for the assumed direct page, and
+    stores `.word`/`FDB` high byte first. Its tests assemble ca69's golden
+    encoding tables (`emma09/src/assembler/golden/`) and the disassembler's
+    every-opcode table back to their bytes.
 - **`disassembler`** — decodes bus memory into human-readable instruction
   listings via side-effect-free `peek` reads, sharing the same opcode decode
-  table and variant logic as the CPU (see [CPU](#cpu) above); its `trace`
+  table as the CPU (see [CPU](#cpu) above); its `trace`
   submodule reconstructs a disassembly listing from a previously recorded
   binary execution trace, used by `emma6k-tracer` and the
-  debugger's Trace window. `emma09::disassembler` is the 6809's counterpart,
-  with the same `trace` submodule.
+  debugger's Trace window. Both CPUs' disassemblers are organized this way.
 - **`watch`** — a self-contained watchpoint expression pipeline: `Scanner` →
   `Vec<Token>` → `Parser` → `Expr` AST → `Compiler` → `Vec<OpCode>` →
   `Evaluator` → `Operand`. The scanner and parser use zero-copy techniques —
@@ -204,7 +222,7 @@ and `emma65::disassembler` are re-exports of `mos6502::assembler` and
 
 | Crate               | Purpose                                                             |
 |---------------------|-----------------------------------------------------------------------|
-| `bitflags`          | Processor status register flag sets                                 |
+| `bitflags`          | Status and condition-code register flag sets                        |
 | `thiserror`         | Structured, typed error enums                                       |
 | `rand`              | Random fill for uninitialized RAM                                   |
 | `tokio`             | Async runtime backing TCP, Unix socket, and PTY transport tasks     |
@@ -213,18 +231,18 @@ and `emma65::disassembler` are re-exports of `mos6502::assembler` and
 | `serde`             | Serialization framework for configuration structs                   |
 | `clap`              | CLI argument parsing                                                |
 | `figment`           | Multi-source configuration merging (TOML, env vars, CLI)            |
-| `tempfile`          | Temporary file for the embedded default ROM at startup              |
+| `tempfile`          | Temporary directory for the default configuration at startup        |
 
-The other three workspace members are thin binary crates. `debugger/src-tauri`
-(crate `emma6k-debugger`) adds Tauri 2, `tauri-plugin-dialog`/
-`tauri-plugin-log`, and (on Linux) `gtk` on the Rust side, plus a
-React/TypeScript/Vite frontend in `debugger/frontend` — see
-[The Debugger](the-debugger.md). `display` (crate `emma6k-display`) and
-`led-matrix` (crate `emma6k-led-matrix`) each add the `sdl2` crate (requires
-SDL2 development headers to build — see
-[Running the Display Peripheral](running-the-display-peripheral.md) and
-[Running the LED Matrix Peripheral](running-the-led-matrix-peripheral.md)) and
-reuse the root crate's compositing code directly rather than duplicating it.
+The front ends add a few more. `emma6k-debugger` adds Tauri 2,
+`tauri-plugin-dialog`/`tauri-plugin-log`, and (on Linux) `gtk` on the Rust
+side, plus a React/TypeScript/Vite frontend in `debugger/frontend` — see
+[The Debugger](the-debugger.md). `emma6k-display`, `emma6k-led-matrix` and
+`emma6k-lcd-display` each add the `sdl2` crate (which requires SDL2 development
+headers to build — see
+[Running the Display Peripheral](running-the-display-peripheral.md),
+[Running the LED Matrix Peripheral](running-the-led-matrix-peripheral.md) and
+[Running the LCD Display Peripheral](running-the-lcd-display-peripheral.md))
+and reuse the core's compositing code directly rather than duplicating it.
 
 ## Adding a Custom Device Module
 
@@ -234,6 +252,9 @@ configured from TOML/CLI). Device modules are registered with
 `DeviceRegistry` before `Config::build()` is called; once registered, a
 module's `name()` can appear as the `type` field in a TOML `[[devices]]`
 entry or in a CLI `--device` shorthand.
+
+A device doesn't depend on the CPU, so the same one works on both. The
+examples use the `emma65` crate's paths; for the 6809, only step 4 differs.
 
 **Step 1** — Implement `IoDevice`. `read`/`write`/`peek` are always passed
 the *absolute* bus address, not an offset into the device's own registers —
@@ -326,7 +347,7 @@ impl DeviceModule for BlinkerModule {
         let device_id = id_allocator.lock().unwrap().next(false);
         bus_config
             .device(
-                AddressRange::new(address, address + 1),
+                AddressRange::new(address, address),
                 device_id,
                 Box::new(BlinkerDevice::new().with_address(address)),
             )
@@ -363,6 +384,13 @@ let config: BlinkerAttributes = figment::Figment::new()
 let mut registry = emma65::emulator::DeviceRegistry::with_builtins();
 registry.register(BlinkerModule);
 let session = config.build( & registry).await?;
+```
+
+Here `config` is an `emma65::emulator::Config`. For the 6809, use an
+`emma09::Config`, and start from the 6809's own registry:
+
+```rust
+let mut registry = emma09::device_registry();
 ```
 
 Once registered, the module is available by name in TOML and CLI
@@ -488,7 +516,7 @@ impl DeviceModule for EchoModule {
         }
 
         bus_config
-            .device(AddressRange::new(address, address + 1), device_id, Box::new(device))
+            .device(AddressRange::new(address, address), device_id, Box::new(device))
             .map_err(DeviceModuleError::BusConfig)
     }
 }

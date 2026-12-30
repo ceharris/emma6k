@@ -1,8 +1,8 @@
 # Wire Protocols
 
 [I/O Devices](io-devices.md) describes each device's bus-facing register
-behavior — what a 6502 program sees. This appendix documents the byte-level
-protocols four of those devices speak over an attached
+behavior — what a program sees. This appendix documents the byte-level
+protocols five of those devices speak over an attached
 [`Transport`](io-devices.md#transport-options) to talk to something *outside*
 the emulator process. It's reference material for writing a peripheral
 implementation (real hardware, a script, another emulator) or a replacement
@@ -29,7 +29,7 @@ Two families of protocol, serving different needs:
   [Running the Display Peripheral](running-the-display-peripheral.md),
   [Running the LED Matrix Peripheral](running-the-led-matrix-peripheral.md),
   and [Running the LCD Display Peripheral](running-the-lcd-display-peripheral.md)).
-  These only matter when running the plain `emma65` CLI standalone — the
+  These only matter when running the command-line emulator — the
   debugger renders all three devices in-process and never speaks any of
   these protocols.
 

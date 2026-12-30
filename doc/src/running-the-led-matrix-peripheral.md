@@ -1,8 +1,8 @@
 # Running the LED Matrix Peripheral
 
 `emma6k-led-matrix` is an SDL2 window that renders a `display/matrix`
-device's per-matrix composited output when running the plain `emma65` CLI
-standalone (the debugger doesn't need it — its own LED Matrix panel renders
+device's per-matrix composited output when running the command-line
+emulator (the debugger doesn't need it — its own LED Matrix panel renders
 in-process). Like `emma6k-display`, it's spawned by the emulator as a child
 process and streams data to it over the pipe transport's stdin, per the
 [LED Matrix External Protocol](appendix-led-matrix-protocol.md).
