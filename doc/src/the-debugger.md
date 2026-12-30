@@ -4,7 +4,7 @@
 [Tauri](https://tauri.app)) that turns the emulator into a full interactive
 development environment for 65C02 and 6809 programs. Its main window is a freely
 rearrangeable dock of panels — disassembly, memory, registers, stack,
-breakpoints, watchpoints, symbols, a live execution trace, a log, a built-in
+breakpoints, watchpoints, memory variables, symbols, a live execution trace, a log, a built-in
 terminal, an assembler, and one panel per graphical display device — plus an
 always-visible status bar, a native menu bar, and a set of keyboard shortcuts
 that mirror the menu commands. A segmented Auto/Dark/Light control in the
@@ -21,81 +21,9 @@ emulator configuration in `emulator.toml` and its watchpoints in
 
 A profile's `cpu-variant` (or its synonym `cpu`) chooses the CPU the
 debugger runs, as it does for the command line: `65c02` or `wdc65c02` for
-the 6502, or `6809`. A profile that names no CPU is a 6502 profile. The
-panels follow the profile's CPU: its registers and flags, its stack, its
-interrupt lines in the status bar, and the byte order Memory Variables use.
-
-### Using a 6809 Profile
-
-To try the 6809, choose **New Profile**, give it a name, and pick the
-**CamelForth** template; or set `cpu-variant = "6809"` in an existing
-profile's `emulator.toml` and reload it. Every panel follows the CPU when the
-profile loads:
-
-- **Registers** shows A, B, D, DP, X and Y, then U, S, PC and CC, with CC's
-  flags E F H I N Z V C. D is A and B together.
-- **Stack** follows S, the hardware stack, anywhere in memory.
-- **Disassembly** and **Trace** show Motorola syntax, with room for the
-  6809's longer instructions.
-- The **status bar** adds a FIRQ indicator beside NMI and IRQ.
-- **Memory Variables** and watchpoint word fetches read most significant
-  byte first.
-- The **Assembler** assembles 6809 source.
-
-You can switch between 6502 and 6809 profiles with New Profile, Open Profile
-or Open Recent without restarting the debugger. A profile's watchpoints,
-breakpoints and memory variables are files in its directory, so a copy of
-another profile's files may name things the new CPU doesn't have:
-
-- A `watchpoints.emw` that names a register or flag the CPU lacks (the 6502's
-  `P` or `` `D ``, say) loads with a compile error shown in the Watchpoints
-  panel, and the rest of the profile loads normally. The file is left as it
-  is, and the panel won't edit it until you correct it by hand and reload.
-- Breakpoints are addresses, and still apply at those addresses.
-- Memory variables keep their names and addresses, and read their values in
-  the new CPU's byte order.
-
-The 6809 assembler takes Motorola mnemonics and operands, the same syntax
-the Disassembly panel shows, so a line copied from there assembles back to
-the same bytes:
-
-- **Directives:** `ORG`, `FCB`, `FDB`, `FCC` (a quoted string), `RMB`,
-  `NAME EQU expr`, and `SETDP page`, or the dotted forms the 6502 assembler
-  uses (`.org`, `.byte`, `.word`, `.res`, `NAME = expr`). Directive and
-  mnemonic names are case-insensitive. `.word` and `FDB` store the high byte
-  first.
-- **Labels** end with a colon (`loop: LDA ,X+`).
-- **Direct or extended:** an address in the direct page goes in the shorter
-  direct form when the instruction has one. The direct page is page 0 until
-  a `SETDP` says otherwise; `SETDP` tells the assembler what you've loaded
-  into DP, it doesn't load it. `<` forces direct and `>` forces extended.
-- **Indexed:** constant offsets (`5,X`, taking the shortest form that holds
-  the value), accumulator offsets (`B,Y`), auto-increment and decrement
-  (`,X+`, `,--S`), PC-relative (`table,PCR`), each in brackets for
-  indirect, and `[address]`.
-- **Branches:** short and long branches are separate instructions (`BRA`,
-  `LBRA`); a short branch out of range is an error rather than being
-  lengthened.
-- **Register lists and pairs:** `PSHS A,B,X`, `PULU CC,PC`, and
-  `TFR X,Y`, `EXG A,B`.
-
-For example, with a CamelForth profile loaded and the CPU stopped, assemble
-this into free RAM at `$C000`:
-
-```
-        ORG $C000
-start:  LDX #message
-loop:   LDA ,X+
-        BNE loop
-        SWI
-message: FCC "HI"
-        FCB 0
-```
-
-`start`, `loop` and `message` appear in the Symbols panel. Double-click PC
-in the Registers panel and enter `C000`, and the Disassembly panel shows the
-routine as written; Step Into walks through it, with X advancing through `message` and
-A taking each byte.
+the 65C02 family, or `6809`. A profile that names no CPU runs a 65C02. Every
+panel follows the profile's CPU, and you can switch between profiles for
+different CPUs without restarting the debugger.
 
 The dock layout and other UI preferences — theme,
 terminal settings, exit-confirmation — aren't tied to any particular
@@ -109,7 +37,7 @@ only while the CPU is stopped:
   starter template to seed it from, then switches to it immediately. Each
   template is tagged with the CPU it runs. The bundled templates cover a
   range of starting points, from a bare interpreter to a graphical demo. For
-  the 6502:
+  the 65C02:
   - **TaliForth2** (the default) — Forth-2012 on the emulator's standard
     full device set: 32 KB RAM, 32 KB ROM, a VIA, two ACIAs, an LFSR, and
     the console
@@ -140,6 +68,12 @@ only while the CPU is stopped:
 - **Open Recent** lists recently activated profiles for one-click switching,
   with a "Clear Recent…" item to empty that list.
 
+If you change a profile's CPU, or copy files from a profile for another CPU,
+its watchpoints may name registers or flags the new CPU doesn't have; see
+[Watchpoints](#watchpoints). Breakpoints and memory variables carry over,
+since they're addresses, but memory variables are read in the new CPU's byte
+order.
+
 ## Docking and Window Layout
 
 Every panel described below is a dockable tab: drag its tab header to split
@@ -155,8 +89,8 @@ native close button reattaches it just like the shortcut does.
 Closing a panel's dock tab removes it from view entirely; the View menu —
 one plain item per panel — is how it comes back, even if the tab was closed
 outright rather than just buried behind another tab. A handful of panels
-also expose a small action icon directly in their tab header: Breakpoints
-and Watchpoints get a "+" (add) icon there, and Terminal gets a size-preset
+also expose a small action icon directly in their tab header: Breakpoints,
+Watchpoints, and Memory Variables get a "+" (add) icon there, and Terminal gets a size-preset
 icon when docked (see [Terminal](#terminal) below).
 
 The entire arrangement — dock positions, sizes, tab groupings, and which of
@@ -169,14 +103,14 @@ arrangement.
 
 ### Registers
 
-Shows the CPU's registers as two groups — data (the 6502's A, X, Y; the
-6809's A, B, D, DP, X, Y) and address/status (the 6502's PC, S, P; the
+Shows the CPU's registers as two groups — data (the 65C02's A, X, Y; the
+6809's A, B, D, DP, X, Y) and address/status (the 65C02's PC, S, P; the
 6809's U, S, PC, CC; plus flags) — each with its own radix button that
 cycles the display base (hex, unsigned/signed decimal, octal, and, for the
 data group, binary). An 8-bit data register's value also shows its
 printable ASCII character alongside the number when applicable. The status
 register's flags are shown as individual letters (N V - B D I Z C on the
-6502, E F H I N Z V C on the 6809); a flag that changed on the most recent
+65C02, E F H I N Z V C on the 6809); a flag that changed on the most recent
 step is highlighted. On the 6809, D is A and B together: editing D changes
 both.
 
@@ -204,6 +138,9 @@ at Address…" for an arbitrary address. An address field in the panel header
 jumps the view to a typed symbol name or hex address. Breakpoint state stays
 in sync with the [Breakpoints](#breakpoints) panel no matter which one made
 the change.
+
+Instructions appear in the CPU's own assembly syntax, which is also what the
+[Assembler](#assembler) panel accepts.
 
 ### Run Controls
 
@@ -239,14 +176,31 @@ alongside it), Save to File… (a start/end address range), and Fill…
 (a start/end range plus a fill byte). All Memory menu commands, like the
 in-panel edit, are available only while the CPU is stopped.
 
+### Memory Variables
+
+Shows the values of named memory locations, updated as the program runs. Each
+row has a name, an address, a type (byte, word, or double word), and a value.
+The name is a symbol: if the program's symbol table defines it, the address
+comes from there, and otherwise you supply one. A row's radix button cycles
+its display through hex, unsigned decimal, signed decimal, boolean, and
+character.
+
+Words and double words are read in the CPU's byte order: least significant
+byte first on the 65C02, most significant byte first on the 6809. Values you
+edit are written back in the same order.
+
+While the CPU is stopped, the "+" icon in the tab header adds a variable,
+double-clicking a value edits it, and double-clicking elsewhere in a row edits
+the variable's definition. The list is saved with the profile.
+
 ### Stack
 
 Shows eight rows of the stack as pairs of bytes, in address order, starting
 with the most recently pushed byte and running toward higher addresses. For
-the 6502 that's its stack page (page 1), wrapping around within the page;
+the 65C02 that's its stack page (page 1), wrapping around within the page;
 for the 6809, the memory around S, the hardware stack (U, the user stack, is
 in the Registers panel). A marker shows the most recently pushed byte, and a
-byte that isn't on the stack (on the 6502, the free slot S points to) shows
+byte that isn't on the stack (on the 65C02, the free slot S points to) shows
 as a placeholder rather than a stale value. A radix button cycles the display
 base; an EVEN/ODD toggle shifts how bytes are paired into words, a display
 convenience with no effect on the underlying data. It always tracks the
@@ -273,6 +227,11 @@ same way. A collapsible Variables section below the list shows every named
 the CPU is stopped and the file has no compile error; see
 [Watchpoint Expressions](#watchpoint-expressions) below for the expression
 language itself.
+
+If an expression in `watchpoints.emw` doesn't compile — because it names a
+register or flag the profile's CPU doesn't have, for example — the panel shows
+the error and the rest of the profile loads normally. The file is left as it
+is; correct it by hand and reload the profile to use the panel again.
 
 ### Symbols
 
@@ -354,9 +313,8 @@ flat black. Display-only, like LED Matrix.
 A full source editor (line numbers, a lint gutter for assembly errors,
 tab-to-indent, undo/redo) for writing assembly for the profile's CPU and
 loading it straight into the emulator's memory. An empty editor shows a
-short example program in that CPU's syntax; for the 6809's, see
-[Using a 6809 Profile](#using-a-6809-profile). It's meant for quickly assembling small programs
-and patches directly against a running session — sketching out a routine,
+short example program in that CPU's syntax. It's meant for quickly assembling
+small programs and patches directly against a running session — sketching out a routine,
 tweaking a few instructions, and reloading them without leaving the
 debugger — rather than replacing a full assembler toolchain or IDE for
 larger projects. File operations — New, Open…, Save, Save As… —
@@ -370,6 +328,90 @@ markers with hover text and as a plain-text list below the editor. Assemble…
 is available only while the CPU is stopped; the file operations are always
 available.
 
+Some of the syntax is the same for both CPUs:
+
+- **Labels** end with a colon, and may share a line with an instruction
+  (`loop: INX`).
+- **Symbols** are defined with `NAME = expr` or `NAME .equ expr`.
+- **Directives:** `.org` sets the address, `.byte` stores bytes and quoted
+  strings, `.word` stores 16-bit values in the CPU's byte order, and `.res`
+  reserves a number of zero bytes.
+- **Expressions** can use symbols, arithmetic and bitwise operators, and `*`
+  for the current address.
+- **Comments** start with `;`.
+
+Mnemonics are case-insensitive. A short branch whose target is out of range
+is an error.
+
+#### 65C02 Syntax
+
+Instructions use the standard 6502 mnemonics and operands:
+
+- **Zero page or absolute:** an address in the zero page uses the shorter
+  zero-page form when the instruction has one.
+- **Low and high bytes:** `#<label` and `#>label` give the low and high bytes
+  of an address.
+- **CPU variant:** the assembler accepts only CMOS 65C02 instructions unless
+  you tell it otherwise, even in a WDC 65C02 profile. To use the WDC
+  instructions, put `.setcpu "wdc65c02"` before them.
+
+For example, with a TaliForth2 profile loaded and the CPU stopped, assemble
+this into RAM at `$4000`:
+
+```
+        .org $4000
+start:  LDX #0
+loop:   LDA message,X
+        BEQ done
+        INX
+        BRA loop
+done:   BRK
+message: .byte "HI", 0
+```
+
+`start`, `loop`, `done` and `message` appear in the Symbols panel.
+Double-click PC in the Registers panel and enter `4000`, and the Disassembly
+panel shows the routine as written. Step Into walks through it, with X
+counting up and A taking each byte of `message`.
+
+#### 6809 Syntax
+
+Instructions use Motorola mnemonics and operands:
+
+- **Directives:** besides the dotted forms, you can use Motorola's `ORG`,
+  `FCB`, `FDB`, `FCC` (a quoted string), `RMB`, and `NAME EQU expr`.
+- **Direct or extended:** an address in the direct page uses the shorter
+  direct form when the instruction has one. The direct page is page 0 until
+  a `SETDP page` directive says otherwise; `SETDP` tells the assembler what
+  you've loaded into DP, it doesn't load it. `<` forces direct and `>` forces
+  extended.
+- **Indexed:** constant offsets (`5,X`, taking the shortest form that holds
+  the value), accumulator offsets (`B,Y`), auto-increment and decrement
+  (`,X+`, `,--S`), PC-relative (`table,PCR`), each in brackets for
+  indirect, and `[address]`.
+- **Branches:** short and long branches are separate instructions (`BRA`,
+  `LBRA`), and the assembler doesn't lengthen a short one for you.
+- **Register lists and pairs:** `PSHS A,B,X`, `PULU CC,PC`, and
+  `TFR X,Y`, `EXG A,B`.
+
+For example, with a CamelForth profile loaded and the CPU stopped, assemble
+this into RAM at `$C000`:
+
+```
+        ORG $C000
+start:  LDX #message
+loop:   LDA ,X+
+        BNE loop
+        SWI
+message: FCC "HI"
+        FCB 0
+```
+
+`start`, `loop` and `message` appear in the Symbols panel. Double-click PC
+in the Registers panel and enter `C000`, and the Disassembly panel shows the
+routine as written. Step Into walks through it, with X advancing through
+`message` and A taking each byte.
+
 ## Status Bar
 
 A slim bar fixed to the bottom of the main window — not a dock panel, so
@@ -379,7 +421,7 @@ an NMI indicator that also triggers a one-shot NMI on click; an IRQ
 indicator that asserts or releases IRQ as a toggle while the CPU is stopped,
 or fires a one-shot pulse while it's running; for a 6809 profile, a FIRQ
 indicator that works the same way as IRQ's; a Run/Stop indicator that also
-distinguishes a halted CPU from an ordinary stop (on the 6502, a `STP` or
+distinguishes a halted CPU from an ordinary stop (on the 65C02, a `STP` or
 `WAI` instruction; on the 6809, "Waiting" after `CWAI` or `SYNC`); and a
 Reset button. An indicator lights while any source asserts its line, a
 device as well as the control. This is the only place Reset lives in the UI —
@@ -431,13 +473,13 @@ before each instruction; each line of `watchpoints.emw` is one watchpoint,
 and the Watchpoint panel shows whether it's currently triggered. The
 expression language covers:
 
-- **Registers** — on the 6502, `A`, `X`, `Y`, `P`, `S`, `PC`; on the 6809,
+- **Registers** — on the 65C02, `A`, `X`, `Y`, `P`, `S`, `PC`; on the 6809,
   `A`, `B`, `D`, `DP`, `X`, `Y`, `U`, `S`, `PC`, `CC`
   ```
   X > 10
   PC == $8010
   ```
-- **CPU status flags**, prefixed with a backtick — on the 6502, `` `N ``,
+- **CPU status flags**, prefixed with a backtick — on the 65C02, `` `N ``,
   `` `V ``, `` `B ``, `` `D ``, `` `I ``, `` `Z ``, `` `C ``; on the 6809,
   `` `E ``, `` `F ``, `` `H ``, `` `I ``, `` `N ``, `` `Z ``, `` `V ``, `` `C ``
   ```
@@ -452,7 +494,7 @@ expression language covers:
   ```
 - **Memory operands** — `B[addr]`, `W[addr]`, `D[addr]` read a byte, word, or
   doubleword from memory, in the CPU's byte order (least significant byte
-  first on the 6502, most significant first on the 6809); a leading `+` or
+  first on the 65C02, most significant first on the 6809); a leading `+` or
   `-` interprets the value as signed (`-` also negates it)
   ```
   B[$0200] == $FF
