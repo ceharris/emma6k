@@ -5,7 +5,7 @@ metadata:
   type: project
 ---
 
-Benchmark baselines are specific to each machine, so compare only against numbers from the same host. The figures documented in `doc/src/the-emulator-core.md` (~34 / ~85 MHz) came from the Linux workstation (confirmed 2026-11-26: its CPU is the AMD Ryzen 5 7530U).
+Benchmark baselines are specific to each machine, so compare only against numbers from the same host. The top speeds documented in `doc/src/the-emulator-core.md` (6502 ~41 MHz default and ~106 MHz minimal, 6809 ~122 MHz) come from the Linux workstation (AMD Ryzen 5 7530U). The user confirmed them on 2026-12-30, after repeated runs there; they replaced ~34 / ~85 MHz.
 
 **macOS workstation:** Intel Core i9-9880H @ 2.30GHz, 16 threads, release build, measured 2026-11-26 at commit `afba63f` (main), before the multi-CPU refactor ([[multi-cpu-effort]]).
 
@@ -23,7 +23,7 @@ On that Mac, the skill's default minimal sweep range (70–100 MHz) sits entirel
 | Bundled default | ~35.5–36 MHz (≤0.03% error; falloff from 36–38) | 36.4–38.6 MHz (4 readings) |
 | Minimal (RAM, ROM, console) | ~86–87 MHz (≤0.06% error; falloff from 87–88) | 92.3–92.5 MHz (2 runs) |
 
-These are about 5–6% above the 2026-09-09 figures (~34 / 34.15 MHz and ~80–85 / 87.1 MHz, PR #644 branch, Ubuntu 24.04), which is within run-to-run noise or slightly better. The docs' ~34 / ~85 MHz figures still hold as conservative values. The skill's default sweep ranges fit this host. Expect single noisy points near the ceiling: in one run, 36 MHz read −4.64% while 37 MHz read −2.64%.
+These are about 5–6% above the 2026-09-09 figures (~34 / 34.15 MHz and ~80–85 / 87.1 MHz, PR #644 branch, Ubuntu 24.04), which is within run-to-run noise or slightly better. The skill's default sweep ranges fit this host. Expect single noisy points near the ceiling: in one run, 36 MHz read −4.64% while 37 MHz read −2.64%.
 
 **After multi-CPU step 1 (Linux, rustc 1.100.0, `balanced`/`powersave`, 2026-11-26).** The refactor made the 6502 faster. With the `emma6k-core` crate (PR 4) and its `#[inline]` hints, the minimal complement stays accurate to ≥100 MHz with a top speed of ~106 MHz, and the default complement to ≥40 MHz with a top speed of ~41 MHz (two A/B runs each). Use these, not the pre-refactor rows above, as the Linux baseline for step 2.
 
