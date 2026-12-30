@@ -29,8 +29,8 @@ or both flags, is an error.
 
 `--profile <name>` runs one of the bundled starter profiles, which chooses
 its own CPU. The 65C02 profiles are `taliforth`, `msbasic`, `ehbasic`,
-`rain`, `lcd` and `snake`; the 6809 profile is `camelforth`. A profile can't be combined with `--config`, or
-with a CPU from another family.
+`rain`, `lcd` and `snake`; the 6809 profile is `camelforth`. A profile can't
+be combined with `--config`, or with a CPU from another family.
 
 ## Default configuration
 
@@ -99,6 +99,11 @@ address = 0xFFF8
 transport = { pty = { path = "~/.emma/dev/ttyS0" } }
 ```
 
+This example is for a 65C02. For a 6809, change `cpu-variant` and move the
+console, because `0xFFF8` is the 6809's IRQ vector; see
+[Choosing Addresses](io-devices.md#choosing-addresses). The same goes for the
+addresses in the command-line examples below.
+
 ## CLI flags
 
 All config values can also be set from the command line. Command-line flags
@@ -115,6 +120,16 @@ emma65 --cpu-variant WDC65C02 \
        --device ram@0x0000,size=32768,fill=0 \
        --device rom@0x8000,size=32768,image=~/roms/my.bin \
        --device console@0xFFF8,transport=pty:~/.emma/dev/ttyS0
+```
+
+The same setup for a 6809, with the console clear of the 6809's vectors:
+
+```
+emma09 --clock-speed-hz 2000000 \
+       --unmapped-policy error \
+       --device ram@0x0000,size=32768,fill=0 \
+       --device rom@0x8000,size=32768,image=~/roms/my.bin \
+       --device console@0xFFD0,transport=pty:~/.emma/dev/ttyS0
 ```
 
 `--device` accepts one spec and can be repeated (as above), or several specs
@@ -196,7 +211,7 @@ command line. A few representative examples, one `--device` flag per device:
 # 16-bit Galois LFSR in step mode
 --device lfsr@0xFFF6,mode=step,taps=0xB400
 
-# Priority interrupt controller
+# Priority interrupt controller (65C02 only)
 --device pic/finch@0xFFFF
 
 # Finch bank-switched MMU — address is required but unused, see Memory Devices
@@ -235,7 +250,7 @@ debugger reads the same `EMMA6K_` variables.
 | `ptm/6840`      |     8     | `transport` (optional), `protocol` (`ascii` or `binary`, optional)                  |
 | `display/matrix`| variable  | `arrangement` (required `COLSxROWS`; `columns * rows` must be 1, 2, 4, or 8), `register-address` (required), `frame_rate_hz`, `transport` (optional, `pipe:` only) |
 | `display/lcd`   |     2     | `geometry` (optional, default `16x2`), `cgrom` (optional, `a00`/`a02`/path), `polarity`, `backlight` (optional presets), `background`, `foreground` (optional hex overrides), `transport` (optional, `pipe:` only) |
-| `display`  |  variable | `columns`, `rows` (optional, default 40×25), `palette`, `font` (optional paths), `double-buffered` (bool), `frame-rate-hz`, `transport` (optional, `pipe:` only), `keyboard-address` (optional address: maps a second 2-byte data/latch range, debugger-only for live input), `break` (optional byte, requires `keyboard-address`), `irq` (optional, only allocated when `keyboard-address` is set) |
+| `display`  |  variable | `columns`, `rows` (optional, default 40×25), `palette`, `font` (optional paths), `double-buffered` (bool), `frame-rate-hz`, `transport` (optional, `pipe:` only), `keyboard-address` (optional address: maps a second 2-byte data/latch range for keyboard input), `break` (optional byte, requires `keyboard-address`), `irq` (optional, only allocated when `keyboard-address` is set) |
 | `lfsr`          |     2     | `taps` (optional u16), `mode` (`continuous` or `step`, optional)                    |
 | `mem/finch`     |     2     | `bank-registers`, `control-register` (required addresses), `image` (required path), `write-policy`, `fill`, `offset`, `labels` (all optional) |
 | `mem/phoebe`    |     1     | `control-register` (required address), `image` (required path), `write-policy`, `fill`, `ram-fill`, `offset`, `labels` (all optional) |

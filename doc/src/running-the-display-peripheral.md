@@ -1,7 +1,7 @@
 # Running the Display Peripheral
 
 `emma6k-display` is an SDL2 window that renders a `display` device's
-composited output when running the plain `emma65` CLI standalone (the
+composited output when running the command-line emulator (the
 debugger doesn't need it — its own Display panel renders in-process). It's
 not run directly against a live emulator process; instead, the emulator
 spawns it as a child and streams frame data to it over the pipe transport's

@@ -4,8 +4,8 @@ Wire protocol the [LCD Display](io-devices.md#lcd-display-displaylcd)
 device (config type `display/lcd`) uses to stream its composited frame data
 to an external peripheral process — the bundled `emma6k-lcd-display` binary,
 or a replacement for it — over an attached
-[transport](io-devices.md#transport-options), when running the plain
-`emma65` CLI standalone. It's unrelated to how the debugger renders the same
+[transport](io-devices.md#transport-options), when running the
+command-line emulator. It's unrelated to how the debugger renders the same
 device in-process, which needs no wire protocol at all (same address space,
 same process), and unrelated to the
 [Character Display External Protocol](appendix-display-protocol.md)

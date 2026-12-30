@@ -1,7 +1,7 @@
 # Running the LCD Display Peripheral
 
 `emma6k-lcd-display` is an SDL2 window that renders a `display/lcd` device's
-composited dot-matrix output when running the plain `emma65` CLI standalone
+composited dot-matrix output when running the command-line emulator
 (the debugger doesn't need it — its own LCD Display panel renders
 in-process). Like `emma6k-display` and `emma6k-led-matrix`, it's spawned by
 the emulator as a child process and streams data to it over the pipe

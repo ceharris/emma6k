@@ -14,7 +14,7 @@ at instantiation time because they can't tag messages per connected client.
 
 When a peripheral connects, the PTM immediately sends it a full state dump
 covering all three timers' clock, gate, and output state. After that,
-whenever any connected peripheral changes PTM state — or a 6502 program does
+whenever any connected peripheral changes PTM state — or a program does
 — every connected peripheral is informed of the change.
 
 Unlike the VIA, the PTM's message set is asymmetric: the PTM only *accepts*

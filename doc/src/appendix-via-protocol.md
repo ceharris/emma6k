@@ -23,7 +23,7 @@ other (e.g. two peripherals both driving the same output pin).
 When a peripheral connects, the VIA immediately sends it a full state dump
 covering both ports and their control signals, so it starts with an accurate
 picture without having to wait for the next change. After that, whenever any
-connected peripheral changes VIA state — or a 6502 program does, by writing
+connected peripheral changes VIA state — or a program does, by writing
 a port configured for output — every connected peripheral is informed of the
 change. Unrecognized peripheral input is silently ignored; there is no error
 signaling in either direction.

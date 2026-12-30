@@ -3,8 +3,10 @@
 Programs need somewhere to live and somewhere to work — a plain `ram` region
 and a plain `rom` region are usually enough for that. Some real
 single-board-computer designs go further, though, using a bank-switching MMU
-to give a 64 KB 6502 address space access to a much larger pool of physical
-memory; the Finch, Phoebe, and Vireo devices emulate three such designs.
+to give a CPU's 64 KB address space access to a much larger pool of physical
+memory; the Finch, Phoebe, and Vireo devices emulate three such designs. The
+boards they're modeled on use the 65C02, but the devices work with the 6809
+too.
 
 Every memory device is placed on the bus with a TOML `[[devices]]` table —
 `type` selects the device (shown in parentheses in each heading below) — or
@@ -68,8 +70,14 @@ image = "~/roms/my.bin"    # .bin, .rom, .hex, .ihx, .ihex, .s19, .srec
 - `labels` (optional, path) — a VICE-format label file, for symbol
   resolution in the debugger and tracer.
 - `write-policy` (optional, `"ignore"` or `"error"`, default `"ignore"`) —
-  what happens when the 6502 program writes to this ROM region: silently
+  what happens when a program writes to this ROM region: silently
   discard the write, or report it as a bus error.
+
+ROM usually covers the top of memory, because the CPU reads its reset and
+interrupt vectors there: `0xFFFA`–`0xFFFF` on the 65C02, and
+`0xFFF2`–`0xFFFF` on the 6809. The two CPUs also store addresses differently.
+A vector's low byte comes first on the 65C02, and its high byte comes first
+on the 6809.
 
 ## Bank-Switched Memory Modules
 
@@ -88,22 +96,27 @@ share these attributes:
 - `labels` (optional, path) — a VICE-format label file, for symbol
   resolution in the debugger and tracer.
 - `write-policy` (optional, `"ignore"` or `"error"`, default `"ignore"`) —
-  what happens when the 6502 program writes to ROM: silently discard the
+  what happens when a program writes to ROM: silently discard the
   write, or report it as a bus error.
 - `fill` (optional, byte) — value used to initialize any ROM bytes the
   image doesn't cover.
 
+On the 6809, don't put a control register at `0xFFF2` or above, where it
+would hide a vector. The Phoebe and Vireo examples below use the addresses
+from the real 65C02 boards, `0xFFF7` and `0xFFF4`, so choose another address
+there, such as `0xFFD8`.
+
 ### Finch bank-switched MMU (`mem/finch`)
 
-512 KB RAM and 512 KB ROM behind a simple MMU: the top four bits of the 6502
+512 KB RAM and 512 KB ROM behind a simple MMU: the top four bits of the CPU's
 address bus (`A12..A15`) index into 16 one-byte bank registers, each
 selecting which 4 KB segment of the module's 1024 KB memory space is mapped
-into that 4 KB window of the 6502's address space — banks `0x00`–`0x7F` are
+into that 4 KB window of the CPU's address space — banks `0x00`–`0x7F` are
 RAM, `0x80`–`0xFF` are ROM. The bank registers support both read and write,
 so a program doesn't need to keep a shadow copy.
 
 ```text
-                                    6 5 0 2   A d d r e s s   B u s
+                                     C P U   A d d r e s s   B u s
                     A15 A14 A13 A12 A11 A10  A9  A8  A7  A6  A5  A4  A3  A2  A1  A0
                       │   │   │   │   │   │   │   │   │   │   │   │   │   │   │   │
   ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓  │   │   │   │   │   │   │   │   │   │   │   │
@@ -154,10 +167,12 @@ labels = "rom.lbl"
 56 KB RAM and 32 KB ROM. The ROM is split into four 8 KB banks (numbered
 0–3, at offsets `0x0000`, `0x2000`, `0x4000`, `0x6000` in the image file);
 bank 3 is permanently mapped into the upper half of a 16 KB switchable
-region at `0xC000` and must contain the 6502 machine vectors (NMI at
-`0x7FFA`, Reset at `0x7FFC`, IRQ at `0x7FFE`, relative to the bank start). A
-single control register selects what occupies the lower half of that
-region:
+region at `0xC000` and must contain the CPU's machine vectors. In the
+image file, those are at `0x7FFA`–`0x7FFF` for the 65C02 (NMI at `0x7FFA`,
+reset at `0x7FFC`, IRQ at `0x7FFE`), and at `0x7FF2`–`0x7FFF` for the 6809
+(SWI3 at `0x7FF2`, SWI2 at `0x7FF4`, FIRQ at `0x7FF6`, IRQ at `0x7FF8`, SWI at
+`0x7FFA`, NMI at `0x7FFC`, reset at `0x7FFE`). A single control register
+selects what occupies the lower half of that region:
 
 | Bit 1 | Bit 0 | Selection       |
 |-------|-------|-----------------|
@@ -194,6 +209,9 @@ configurations, selected via one control register:
 | 1 | RAM `0x10000`–`0x17FFF` | ROM |
 | 2 | RAM `0x00000`–`0x0FFFF` (whole address space) | — |
 | 3 | RAM `0x10000`–`0x1FFFF` (whole address space) | — |
+
+Modes 2 and 3 replace the ROM with RAM, vectors included, so a program must
+have valid vectors in RAM before it switches to either one.
 
 In every mode, the 8 KB region at `0xC000`–`0xDFFF` can additionally be
 pointed at any 8 KB, 4 KB-aligned segment of whichever RAM half the current

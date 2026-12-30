@@ -15,21 +15,24 @@ selects the device (shown in parentheses in each heading below) and
 [Running the Emulator](running-the-emulator.md) for the general TOML/CLI/env
 conventions shared by every device type.
 
-Most IRQ-capable devices below also accept an `irq` attribute. It isn't a
-vectored interrupt number a 6502 program can read anywhere — it's just a
-bookkeeping slot (0–63) the emulator uses at startup to make sure two
-IRQ-capable devices don't collide on the shared interrupt line. Every device
-type ships with its own default slot, so you only need to set `irq=`
-yourself if you configure enough IRQ-capable devices that two collide (the
-emulator refuses to start and tells you so). Whatever the slot number, a
-6502 program still identifies *which* device is interrupting the same way
-it would on real hardware: by polling each device's own status register,
-since the 6502 has only one hardware IRQ line. That's the case for the
-default bus configuration, which routes every IRQ-capable device to the
-6502's single shared line — but a
+## Interrupts
+
+Many of the devices below can raise an interrupt. Every device that raises
+IRQ shares the CPU's one IRQ line, on either CPU, so an interrupt handler
+finds out *which* device needs attention the way it would on real hardware:
+by polling each device's status register.
+
+Most IRQ-capable devices also accept an `irq` attribute. It isn't a vectored
+interrupt number that a program can read anywhere — it's a bookkeeping slot
+(0–63) the emulator uses at startup to make sure two devices don't collide.
+Every device type ships with its own default slot, so you only need to set
+`irq=` yourself if you configure enough IRQ-capable devices that two collide
+(the emulator refuses to start and tells you so).
+
+Each CPU offers one alternative to a single shared line. On the 65C02, a
 [Priority Interrupt Controller](#priority-interrupt-controller-picfinch)
-(`pic/finch`) can be configured instead to rank IRQ sources and dispatch
-each to its own vector, emulating a vectored interrupt controller.
+(`pic/finch`) can rank the IRQ sources and dispatch each to its own vector.
+On the 6809, a device can use the second interrupt line, FIRQ.
 
 The 6809 has two maskable interrupt inputs: IRQ and FIRQ (fast interrupt
 request). On a real 6809 board, which input a peripheral drives is a matter
@@ -47,6 +50,26 @@ or `--device acia/6850@0xC000,interrupt=firq` on the command line. The 65C02
 has only IRQ, so on it `interrupt = "firq"` stops the emulator at startup
 with an error. Routing a device that has no interrupt output (RAM or ROM,
 for example) to `firq` is an error too.
+
+## Choosing Addresses
+
+Each CPU reads its interrupt and reset vectors from the top of memory, usually
+from ROM. A device mapped over a vector hides the ROM beneath it, so the CPU
+would read the device's registers as an address and jump somewhere
+meaningless. Keep devices clear of these addresses:
+
+| CPU | Vectors |
+|---|---|
+| 65C02 | `0xFFFA`–`0xFFFF` |
+| 6809 | `0xFFF2`–`0xFFFF` (`0xFFF0`–`0xFFF1` are reserved by Motorola) |
+
+Several examples in this manual follow the default `emma65` layout, which
+places devices at `0xFFF0`–`0xFFF9`. That's safe on the 65C02 but not on the
+6809, so choose other addresses there. The default `emma09` layout puts its
+console at `0xFFD0`, for example.
+
+The one device meant to sit on a vector is the 65C02's `pic/finch`, which
+takes over the IRQ vector and so can use its address.
 
 ## Console (`console`)
 
@@ -67,8 +90,8 @@ A simple polling console device for byte-stream I/O over a configurable
   that works even while the buffer holds unread bytes.
 - This is the device behind the debugger's built-in terminal emulator, so a
   `console` device configured with no `transport=` gets stdin/stdout wired
-  straight to it automatically — to the process's own terminal in the plain
-  `emma65` CLI, or to the debugger's Terminal panel.
+  straight to it automatically — to the process's own terminal in the
+  command-line emulator, or to the debugger's Terminal panel.
 
 ### Configuration
 
@@ -88,7 +111,7 @@ break = 0x03
 
 A faithful emulation of the WDC 65C22 Versatile Interface Adapter (VIA) —
 the same 16-register map, timers, shift register, and handshaking behavior
-a 6502 program would see on real 65C22 hardware:
+a program would see on real 65C22 hardware:
 
 | Offset | Register | Purpose |
 |--------|----------|---------|
@@ -285,7 +308,9 @@ the LSB to the timer's own offset — the full value transfers atomically on
 the LSB write. To read a 16-bit counter: read the timer's own offset (which
 also snapshots the LSB into its buffer), then read the adjacent LSB-buffer
 offset. All three counters are big-endian in this register map (MSB first),
-the opposite of the 6502's own little-endian convention.
+the opposite of the 6502's own little-endian convention. They match the 6809's
+byte order, so there a single `STD` or `LDD` at the timer's lower address
+transfers a whole 16-bit value in the right order.
 
 Like the VIA, the PTM has no display or console of its own — a virtual
 peripheral connects over a [Transport](#transport-options) to exchange
@@ -341,21 +366,21 @@ address space, so a program can treat the display as a combined
 screen-and-keyboard console. This is also what makes the device IRQ-capable
 at all; with no keyboard range configured it never asserts IRQ. Live input
 is supplied by whichever display panel is rendering the device's output (see
-below) — the debugger's Display panel, or, for the plain `emma65` CLI, the
+below) — the debugger's Display panel, or, for the command-line emulator, the
 bundled `emma6k-display` SDL2 peripheral, which captures SDL2 keyboard
 events from its own window and sends them back over the same `pipe:`
 transport used for frame data (see the
 [inbound keystroke stream](appendix-display-protocol.md#inbound-keystroke-stream-peripheral--device)).
 
 Unlike the other register-window devices, `display`'s output is graphical,
-so the plain `emma65` CLI can't just print it to its terminal window the way
+so the command-line emulator can't just print it to its terminal window the way
 `console` or an ACIA does. A display panel that can actually draw it is
 available two ways:
 
 - **The debugger** — the Display panel renders composited frames in-process,
   no configuration needed, and also supplies the live keyboard input
   described above.
-- **Standalone `emma65`** — configure a `pipe:` transport pointing at the
+- **The command-line emulator** — configure a `pipe:` transport pointing at the
   bundled `emma6k-display` SDL2 peripheral binary (see
   [Running the Display Peripheral](running-the-display-peripheral.md) below).
   The wire protocol is designed for high throughput — it sends one composited
@@ -419,13 +444,13 @@ interface rather than mapping display memory directly:
 - Not IRQ-capable — the HD44780 interface has no interrupt output
 
 Like `display` and `display/matrix`, `display/lcd`'s output is graphical,
-so the plain `emma65` CLI can't just print it to its terminal window the way
+so the command-line emulator can't just print it to its terminal window the way
 `console` or an ACIA does. A display panel that can actually draw it is
 available two ways:
 
 - **The debugger** — the LCD Display panel renders composited frames
   in-process, no configuration needed.
-- **Standalone `emma65`** — configure a `pipe:` transport pointing at the
+- **The command-line emulator** — configure a `pipe:` transport pointing at the
   bundled `emma6k-lcd-display` SDL2 peripheral binary (see
   [Running the LCD Display Peripheral](running-the-lcd-display-peripheral.md)
   below). The wire protocol is designed for high throughput — it only
@@ -516,13 +541,13 @@ command sequence was in progress and arms a new one. There's no interrupt
 capability — swaps are always synchronous, so there's nothing to wait on.
 
 Like `display` and `display/lcd`, this device's output is graphical, so
-the plain `emma65` CLI can't just print it to its terminal window the way
+the command-line emulator can't just print it to its terminal window the way
 `console` or an ACIA does. A display panel that can actually draw it is
 available two ways:
 
 - **The debugger** — the LED Matrix panel renders each matrix as an
   independent, composited canvas in-process, no configuration needed.
-- **Standalone `emma65`** — configure a `pipe:` transport pointing at the
+- **The command-line emulator** — configure a `pipe:` transport pointing at the
   bundled `emma6k-led-matrix` SDL2 peripheral binary (see
   [Running the LED Matrix Peripheral](running-the-led-matrix-peripheral.md)
   below). The wire protocol is designed for high throughput — it only
@@ -598,8 +623,8 @@ on any CPU, with an exit status of its choosing. Write the four ASCII
 bytes `E`, `X`, `I`, `T` and then the status byte:
 
 ```
-        LDA #'E'      ; on the 6502; the 6809 is the same with
-        STA EXIT      ; its own LDA #/STA encodings
+        LDA #'E'      ; the source is the same for either CPU
+        STA EXIT
         LDA #'X'
         STA EXIT
         LDA #'I'
@@ -711,7 +736,7 @@ Devices that exchange byte streams attach to a transport. Configurable via TOML/
 | PTY         | `pty` or `pty:SYMLINK_PATH`     | Any program that expects a real TTY — `screen`, `minicom`, `cu`, etc.   |
 
 There's also an internal-only transport that isn't configured via TOML/CLI —
-the `emma65` binary and the debugger UI use it to wire a console device
+the command-line emulator and the debugger use it to wire a console device
 directly to the host process's own stdin/stdout (CLI) or terminal window
 (debugger) when no `transport` attribute is given.
 
