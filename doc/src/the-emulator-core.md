@@ -178,10 +178,12 @@ Two instructions wait for an interrupt:
 ## Resetting and Triggering Interrupts
 
 Emma6k resets the CPU automatically before running the first instruction of a
-session. While a program runs, the built-in devices raise IRQ (or FIRQ, on the
-6809); none of them raises NMI. The debugger's status bar can trigger a reset
-or any of the CPU's interrupts on demand; see
-[The Debugger](the-debugger.md).
+session. While a program runs, any device on the bus can raise an interrupt:
+IRQ or NMI on either CPU, and FIRQ on the 6809. The devices bundled with
+Emma6k happen to use only IRQ and FIRQ, but the core fully supports NMI from a
+device, so a [custom device](for-contributors.md#adding-a-custom-device-module)
+can raise one. The debugger's status bar can also trigger a reset or any of
+the CPU's interrupts on demand; see [The Debugger](the-debugger.md).
 
 ## Clock Speed Simulation
 
@@ -265,7 +267,7 @@ under For Contributors for how to build one.
 A device has a small set of capabilities beyond plain memory: it can advance
 internal timers and counters in step with CPU time (a VIA's two timers and a
 PTM's three are both built on this), assert or release an interrupt line,
-restore itself to a power-on state on reset, and — for devices that talk to
+signal an NMI, restore itself to a power-on state on reset, and — for devices that talk to
 the outside world — begin closing down its connection when the emulator shuts
 down. On the 6809, a device's `interrupt` setting chooses whether it drives
 IRQ or FIRQ; see [I/O Devices](io-devices.md). The interrupt sections for the
